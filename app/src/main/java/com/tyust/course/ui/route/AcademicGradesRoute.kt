@@ -74,16 +74,8 @@ private fun AcademicGradesContent(school: SchoolConfig, account: String, provide
         add(2) // Manual exams remain available without an automatic provider.
     }
     LaunchedEffect(supportedTabs) { if (tab !in supportedTabs && supportedTabs.isNotEmpty()) browse = browse.copy(tab = supportedTabs.first()) }
-    val cacheProviders = remember(provider) {
-        listOf("study.terms", "study.grades", "study.exams", "study.gradeDetails").joinToString(":") {
-            val manifest = com.tyust.course.academic.plugin.AcademicProviderRegistry.operationProvider(school, it)?.manifest
-            manifest?.id.orEmpty() + ":" + AcademicDataScope.digest(listOf(
-                com.tyust.course.academic.plugin.PluginJson.canonical(manifest?.json?.optJSONObject("builtinConfig") ?: org.json.JSONObject()),
-                com.tyust.course.academic.plugin.PluginJson.canonical(manifest?.json?.optJSONObject("studyOptions") ?: org.json.JSONObject())))
-        }
-    }
-    val dataScope = remember(account, school, cacheProviders, termFormat) {
-        AcademicDataScope.forSchool(account, school, cacheProviders, termFormat)
+    val dataScope = remember(account, school, provider, termFormat) {
+        AcademicDataScope.forStudy(account, school, termFormat)
     }
     val cache = dataScope.pageCacheKey(provider)
     val store = remember(context, sessions) { AcademicSnapshotStore.from(context, sessions) }

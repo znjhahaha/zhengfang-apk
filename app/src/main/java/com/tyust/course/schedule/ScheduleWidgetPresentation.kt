@@ -43,15 +43,13 @@ internal data class ScheduleWidgetState(
 ) {
     val title get() = primary?.name ?: message.orEmpty()
     companion object {
-        fun from(snapshot: ScheduleSnapshot?, now: Long, zone: TimeZone = TimeZone.getDefault()): ScheduleWidgetState {
+        fun from(snapshot: ScheduleSnapshot?, now: Long, zone: TimeZone = TimeZone.getDefault(),
+                 exams: List<com.tyust.course.study.ExamRecord> = emptyList()): ScheduleWidgetState {
             fun format(pattern: String, time: Long) = SimpleDateFormat(pattern, Locale.CHINA).apply { timeZone = zone }.format(Date(time))
             val date = format("M月d日 E", now)
             fun empty(message: String, label: String, action: ScheduleWidgetAction, agenda: ScheduleAgenda? = null) =
                 ScheduleWidgetState(snapshot, agenda, now, "今日课表", date, null, null, message, label, action, "")
             if (snapshot == null) return empty("登录后查看课表", "去登录", ScheduleWidgetAction.Login)
-            val agenda = ScheduleAgenda.calculate(snapshot.courses, snapshot.timeBase, now, zone)
-            if (!snapshot.hasCache && snapshot.courses.isEmpty()) return empty("还没有本地课表", "同步课表", ScheduleWidgetAction.Sync, agenda)
-            if (agenda.needsCalendar) return empty("请设置开学日期", "去设置", ScheduleWidgetAction.Calendar, agenda)
             val dayStart = Calendar.getInstance(zone).apply {
                 timeInMillis = now
                 set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
@@ -59,6 +57,15 @@ internal data class ScheduleWidgetState(
             val tomorrowCalendar = (dayStart.clone() as Calendar).apply { add(Calendar.DATE, 1) }
             val tomorrowStart = tomorrowCalendar.timeInMillis
             val dayAfterStart = (tomorrowCalendar.clone() as Calendar).apply { add(Calendar.DATE, 1) }.timeInMillis
+            val courses = ScheduleAgenda.calculate(snapshot.courses, snapshot.timeBase, now, zone)
+            val relevant = exams.asSequence().filter { it.termId == snapshot.term }
+                .mapNotNull { ScheduleWidgetExams.occurrence(it, zone) }
+                .filter { it.startsAt in dayStart.timeInMillis until dayAfterStart }.toList()
+            val agenda = ScheduleWidgetExams.merge(courses, relevant, now, tomorrowStart)
+            if (relevant.isEmpty()) {
+                if (!snapshot.hasCache && snapshot.courses.isEmpty()) return empty("还没有本地课表", "同步课表", ScheduleWidgetAction.Sync, agenda)
+                if (agenda.needsCalendar) return empty("请设置开学日期", "去设置", ScheduleWidgetAction.Calendar, agenda)
+            }
             val tomorrowDate = format("M月d日 E", tomorrowStart)
             fun row(item: ScheduleOccurrence, status: String): ScheduleWidgetCourse {
                 val dateLabel = when (format("yyyy-MM-dd", item.startsAt)) {
@@ -74,39 +81,58 @@ internal data class ScheduleWidgetState(
             val tomorrowRows = agenda.upcoming
                 .filter { it.startsAt >= tomorrowStart && it.startsAt < dayAfterStart }
                 .map { row(it, "明天") }
-            val tomorrowSummary = if (tomorrowRows.isEmpty()) "明日无课" else "明日 ${tomorrowRows.size} 堂"
+            val todayUnit = if (agenda.today.any { it.isExam }) "项" else "堂"
+            val tomorrowUnit = if (tomorrowRows.any { it.occurrence.isExam }) "项" else "堂"
+            val tomorrowSummary = if (tomorrowRows.isEmpty()) "明日无课" else "明日 ${tomorrowRows.size} $tomorrowUnit"
             // A daily widget must not fill an empty slot with another day's lesson.
             // Keep the agenda's cross-day prediction for other consumers and refresh at midnight.
             val upcomingToday = agenda.today.filter { it.startsAt > now }
             val current = agenda.current.firstOrNull()
             val primary = current ?: upcomingToday.firstOrNull()
             if (primary == null) {
-                if (snapshot.courses.any { !ScheduleWeeks.parse(it.weeks).valid })
+                if (relevant.isEmpty() && snapshot.courses.any { !ScheduleWeeks.parse(it.weeks).valid })
                     return empty("课程周次待核对", "查看课表", ScheduleWidgetAction.Today, agenda)
                 val hasMissingTime = snapshot.courses.any { snapshot.timeBase.periodStarts[it.startPeriod].isNullOrBlank() ||
                     snapshot.timeBase.periodEnds[it.endPeriod].isNullOrBlank() }
-                if (hasMissingTime) return empty("请补全节次时间", "去设置", ScheduleWidgetAction.Calendar, agenda)
+                if (relevant.isEmpty() && hasMissingTime) return empty("请补全节次时间", "去设置", ScheduleWidgetAction.Calendar, agenda)
                 return ScheduleWidgetState(snapshot, agenda, now,
                     if (agenda.today.isEmpty()) "今天无课" else "今日已结束", date, null, null,
                     if (agenda.today.isEmpty()) "今天没有课程" else "今日课程已结束",
                     "查看课表", ScheduleWidgetAction.Today,
-                    if (agenda.today.isEmpty()) "" else "今日 ${agenda.today.size} 堂 · 全部结束",
+                    if (agenda.today.isEmpty()) "" else "今日 ${agenda.today.size} $todayUnit · 全部结束",
                     tomorrow = tomorrowRows, tomorrowDate = tomorrowDate, tomorrowSummary = tomorrowSummary,
                     allowTomorrow = true)
             }
-            val secondary = if (current != null) upcomingToday.firstOrNull() else upcomingToday.getOrNull(1)
+            val secondary = when {
+                current == null -> upcomingToday.getOrNull(1)
+                current.isExam -> agenda.current.getOrNull(1) ?: upcomingToday.firstOrNull()
+                else -> upcomingToday.firstOrNull()
+            }
             val heading = when {
                 agenda.today.isEmpty() -> "今天无课"
                 agenda.remaining(now) == 0 -> "今日已结束"
                 else -> "今日课表"
             }
             return ScheduleWidgetState(snapshot, agenda, now, heading, date,
-                row(primary, if (current != null) "正在上课" else "下一节"),
-                secondary?.let { row(it, if (current != null) "下一节" else "随后") },
+                row(primary, when {
+                    primary.isExam -> if (current != null) "考试中" else "待考试"
+                    current != null -> "正在上课"
+                    else -> "下一节"
+                }),
+                secondary?.let { row(it, when {
+                    it.startsAt <= now -> "进行中"
+                    it.isExam -> "待考试"
+                    current != null -> "下一节"
+                    else -> "随后"
+                }) },
                 null, "查看课表", ScheduleWidgetAction.Today,
-                "今日 ${agenda.today.size} 堂 · 还剩 ${agenda.remaining(now)} 堂",
+                "今日 ${agenda.today.size} $todayUnit · 还剩 ${agenda.remaining(now)} $todayUnit",
                 countdownAt = current?.endsAt ?: primary.startsAt,
-                countdownLabel = if (current != null) "距下课" else "距上课",
+                countdownLabel = when {
+                    primary.isExam -> if (current != null) "距考试结束" else "距开考"
+                    current != null -> "距下课"
+                    else -> "距上课"
+                },
                 tomorrow = tomorrowRows, tomorrowDate = tomorrowDate, tomorrowSummary = tomorrowSummary,
                 allowTomorrow = true)
         }
@@ -114,6 +140,14 @@ internal data class ScheduleWidgetState(
 }
 
 internal object ScheduleWidgetRenderer {
+    private fun labeledName(text: String, dark: Boolean): CharSequence {
+        if (!text.startsWith("【考试】")) return text
+        return android.text.SpannableString(text).apply {
+            val color = if (dark) 0xFFFFB59D else 0xFFAD351B
+            setSpan(android.text.style.ForegroundColorSpan(color.toInt()), 0, 4, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
     private val courseColors = listOf(0xFF5C6BC0, 0xFF42A5F5, 0xFF66BB6A, 0xFFFFA726,
         0xFFAB47BC, 0xFFEF5350, 0xFF26C6DA, 0xFF8D6E63).map { it.toInt() }
     private fun courseColor(id: String) = courseColors[ScheduleIdentity.colorIndex(id, courseColors.size)]
@@ -248,7 +282,7 @@ internal object ScheduleWidgetRenderer {
             val showStatus = item != null && bodyHeight >= fitter.dp(96f * scale) && fitter.fits(withStatus, bodyHeight)
             val fit = fitter.scale(if (showStatus) withStatus else fields, bodyHeight)
             listOf(name, teacher, time, room).zip(fields).forEach { (id, field) ->
-                views.setTextViewText(id, field.text)
+                views.setTextViewText(id, if (id == name) labeledName(field.text, dark) else field.text)
                 views.setTextViewTextSize(id, android.util.TypedValue.COMPLEX_UNIT_SP, field.size * fit)
             }
             views.setTextViewText(status, item?.status.orEmpty())
@@ -313,7 +347,8 @@ internal object ScheduleWidgetRenderer {
         // 明日模式倒计时到明日第一节课；课中按小节模式则按小节拆分。
         val target = when {
             item == null -> null
-            shown.tomorrowMode -> ScheduleWidgetCountdownTarget(item.occurrence.startsAt, ScheduleWidgetCountdown.TOMORROW_CLASS)
+            shown.tomorrowMode -> ScheduleWidgetCountdownTarget(item.occurrence.startsAt,
+                if (item.occurrence.isExam) "距明日开考" else ScheduleWidgetCountdown.TOMORROW_CLASS)
             item.status == "正在上课" -> ScheduleWidgetCountdown.resolve(state, appearance.segmented)
             else -> ScheduleWidgetCountdown.wholeCourse(state)
         }
@@ -365,7 +400,7 @@ internal object ScheduleWidgetRenderer {
             views.setTextViewText(R.id.widget_countdown_label, timerText)
             views.setTextViewTextSize(R.id.widget_countdown_label, android.util.TypedValue.COMPLEX_UNIT_SP, 11f * fit)
             views.setTextViewTextSize(R.id.widget_countdown, android.util.TypedValue.COMPLEX_UNIT_SP, 20f * fit)
-            views.setTextViewText(R.id.widget_name, item.name)
+            views.setTextViewText(R.id.widget_name, labeledName(item.name, dark))
             views.setTextViewTextSize(R.id.widget_name, android.util.TypedValue.COMPLEX_UNIT_SP, 14f * fit)
             views.setTextViewText(R.id.widget_teacher, item.course.teacher.ifBlank { "教师待定" })
             views.setTextViewTextSize(R.id.widget_teacher, android.util.TypedValue.COMPLEX_UNIT_SP, 11f * fit)
@@ -451,9 +486,9 @@ internal object ScheduleWidgetRenderer {
         fun status(item: ScheduleOccurrence) = when {
             tomorrowMode -> "明天"
             state.now in item.startsAt until item.endsAt -> "进行中"
-            next != null && item.course.id == next.course.id && item.startsAt == next.startsAt -> "下一节"
+            next != null && item.course.id == next.course.id && item.startsAt == next.startsAt -> if (item.isExam) "待考试" else "下一节"
             item.endsAt <= state.now -> "已结束"
-            else -> "待上课"
+            else -> if (item.isExam) "待考试" else "待上课"
         }
         fun fields(item: ScheduleOccurrence): List<ScheduleWidgetText> {
             val itemDate = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date(item.startsAt))
@@ -512,7 +547,7 @@ internal object ScheduleWidgetRenderer {
             val rowPixels = if (fitting != null) rowHeight(item) else available()
             val typeFit = fitter.scale(measuredFields(item), rowPixels - fitter.dp(8f))
             listOf(R.id.widget_timeline_time, R.id.widget_name, R.id.widget_teacher, R.id.widget_location).zip(fields).forEach { (id, field) ->
-                row.setTextViewText(id, field.text)
+                row.setTextViewText(id, if (id == R.id.widget_name) labeledName(field.text, dark) else field.text)
                 row.setTextViewTextSize(id, android.util.TypedValue.COMPLEX_UNIT_SP, field.size * typeFit)
             }
             row.setTextViewTextSize(R.id.widget_status, android.util.TypedValue.COMPLEX_UNIT_SP, 12f * typeFit)
@@ -543,9 +578,9 @@ internal object ScheduleWidgetRenderer {
         views.setContentDescription(R.id.widget_empty, "$emptyMessage，${state.actionLabel}")
         val total = state.agenda?.today?.size ?: 0
         views.setTextViewText(R.id.widget_footer, when {
-            tomorrowMode && state.tomorrow.isNotEmpty() -> "明日 ${state.tomorrow.size} 堂 · 点按查看全部"
+            tomorrowMode && state.tomorrow.isNotEmpty() -> "${state.tomorrowSummary} · 点按查看全部"
             tomorrowMode -> "今日课程结束 · 明日无课"
-            total > rows.size -> "今日 $total 堂 · 点按查看全部"
+            total > rows.size -> "${state.summary.substringBefore(" · ")} · 点按查看全部"
             else -> state.summary.ifBlank { "点按查看课表" }
         })
         return views
@@ -589,7 +624,7 @@ internal object ScheduleWidgetRenderer {
         val dateText = (if (tomorrowMode) "明日 " else "") + SimpleDateFormat("M.d E", Locale.CHINA).format(Date(day))
         val headingText = dateText + (week?.let { " · 第${it}周" } ?: "")
         val all = if (tomorrowMode) state.tomorrow.map { it.occurrence } else state.agenda?.today.orEmpty()
-        val countText = if (all.isEmpty()) "" else "共${all.size}节课"
+        val countText = if (all.isEmpty()) "" else if (all.any { it.isExam }) "共${all.size}项" else "共${all.size}节课"
         val headerFitter = ScheduleWidgetTextFitter(context, (width - padding * 2).coerceAtLeast(1) * density)
         fun headerFits(text: String) = headerFitter.fits(listOf(ScheduleWidgetText(text, 14f, bold = true, singleLine = true)), Int.MAX_VALUE)
         // 课程数（实际 12sp 常规）按 14sp 粗体估算，宽度只会偏大，保证头部一行放下。
@@ -710,7 +745,7 @@ internal object ScheduleWidgetRenderer {
                     cardViews.setInt(R.id.widget_grid_bar, "setImageAlpha", if (past) 110 else 255)
                     val typeFit = if (fitted != null) 1f else result.fitter.scale(card.fields, rowPixels - result.fitter.dp(cardPadding * 2f))
                     fun text(id: Int, value: String, size: Float, textColor: Int) {
-                        cardViews.setTextViewText(id, value)
+                        cardViews.setTextViewText(id, if (id == R.id.widget_name) labeledName(value, dark) else value)
                         cardViews.setTextViewTextSize(id, android.util.TypedValue.COMPLEX_UNIT_SP, size * typeFit)
                         cardViews.setTextColor(id, textColor)
                     }
@@ -734,7 +769,7 @@ internal object ScheduleWidgetRenderer {
                         tomorrowMode -> "明天"
                         state.now in item.startsAt until item.endsAt -> "进行中"
                         past -> "已结束"
-                        else -> "待上课"
+                        else -> if (item.isExam) "待考试" else "待上课"
                     }
                     cardViews.setContentDescription(R.id.widget_course,
                         "${item.course.name}，${timeRange(item, true)}，$room，${item.course.teacher.ifBlank { "教师待定" }}，$status")
@@ -788,8 +823,8 @@ internal object ScheduleWidgetRenderer {
                         action: ScheduleWidgetAction = ScheduleWidgetAction.Today): PendingIntent {
         val snapshot = state.snapshot
         return PendingIntent.getActivity(context, 0, ScheduleWidgetNavigation.intent(context,
-            snapshot?.account.orEmpty(), snapshot?.school.orEmpty(), snapshot?.term.orEmpty(), item?.course?.id,
-            if (item != null) ScheduleWidgetAction.Course else action, item?.startsAt),
+            snapshot?.account.orEmpty(), snapshot?.school.orEmpty(), snapshot?.term.orEmpty(), item?.takeUnless { it.isExam }?.course?.id,
+            if (item != null && !item.isExam) ScheduleWidgetAction.Course else action, item?.takeUnless { it.isExam }?.startsAt),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 }

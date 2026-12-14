@@ -443,7 +443,7 @@ object PluginWidgetRenderer {
 
     private fun broadcast(context: Context, appWidgetId: Int, action: String): PendingIntent =
         PendingIntent.getBroadcast(context, appWidgetId * 10 + 3,
-            Intent(context, PluginWidgetSmallProvider::class.java)
+            Intent(context, PluginWidgetEventReceiver::class.java)
                 .setAction(action)
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

@@ -20,7 +20,8 @@ data class ScheduleWidgetAppearance(
     /** 倒计时样式：把连上的大课按小节拆开倒计时，课间单独显示“课间休息”。 */
     val segmented: Boolean = false,
     /** 今日课程结束后，组件改为显示明日课表。 */
-    val tomorrow: Boolean = false
+    val tomorrow: Boolean = false,
+    val showExams: Boolean = false
 )
 
 object ScheduleWidgetAppearances {
@@ -32,7 +33,7 @@ object ScheduleWidgetAppearances {
         val json = JSONObject(context.getSharedPreferences(PREFS, 0).getString(id.toString(), "{}")!!)
         ScheduleWidgetAppearance(json.optString("image").takeIf { it.matches(Regex("[a-f0-9]{32}")) }.orEmpty(),
             json.optInt("opacity", 90).coerceIn(0, 100), json.optInt("blur").coerceIn(0, 32),
-            json.optBoolean("segmented", false), json.optBoolean("tomorrow", false))
+            json.optBoolean("segmented", false), json.optBoolean("tomorrow", false), json.optBoolean("showExams", false))
     }.getOrDefault(ScheduleWidgetAppearance())
     fun save(context: Context, id: Int, value: ScheduleWidgetAppearance) {
         require(id > 0 && value.opacity in 0..100 && value.blur in 0..32 &&
@@ -40,7 +41,7 @@ object ScheduleWidgetAppearances {
         val previous = read(context, id)
         context.getSharedPreferences(PREFS, 0).edit().putString(id.toString(), JSONObject().put("image", value.image)
             .put("opacity", value.opacity).put("blur", value.blur)
-            .put("segmented", value.segmented).put("tomorrow", value.tomorrow).toString()).apply()
+            .put("segmented", value.segmented).put("tomorrow", value.tomorrow).put("showExams", value.showExams).toString()).apply()
         if (previous.image != value.image) discardImage(context, previous.image)
         ScheduleWidgetUpdater.update(context)
     }

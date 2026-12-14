@@ -161,7 +161,11 @@ object AcademicProviderRegistry {
         providersChanged()
     }
     fun isCurrentPackage(id: String, digest: String): Boolean = (store?.activeDigest(id) ?: bundled[id]?.digest) == digest
-    fun reload() { installed = store?.list().orEmpty().associateBy { it.manifest.id }; providersChanged() }
+    fun reload() {
+        installed = store?.list().orEmpty().associateBy { it.manifest.id }
+        app?.let { com.tyust.course.academic.plugin.widget.PluginWidgets.syncProviders(it, installed.values) }
+        providersChanged()
+    }
     fun resolve(school: SchoolConfig): PluginPackage? {
         val explicit = manualChoice(school)
         if (explicit == "unconfigured") throw AcademicException(AcademicStatus.UNSUPPORTED, "本校尚未配置教务适配，请选择或安装适配")
