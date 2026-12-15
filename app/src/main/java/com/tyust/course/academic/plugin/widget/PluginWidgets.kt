@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import com.tyust.course.academic.plugin.AcademicProviderRegistry
@@ -36,6 +37,23 @@ object PluginWidgets {
         PluginWidgetMediumProvider::class.java,
         PluginWidgetLargeProvider::class.java,
     )
+
+    // Keep disabled plugins' existing launcher bindings intact. Only uninstalling the last
+    // package supporting a size should remove that provider from the launcher.
+    internal fun syncProviders(context: Context, installed: Collection<PluginPackage>) {
+        val sizes = installed.filter { PluginWidgetContract.declaresWidgets(it.manifest) }
+            .flatMap { PluginWidgetContract.declarations(it.manifest) }
+            .flatMap { it.sizes }.toSet()
+        val pm = context.packageManager
+        for (family in PluginWidgetContract.Family.entries) {
+            val component = PluginWidgetRenderer.componentName(context, family)
+            val desired = if (family.sizes.any { it in sizes }) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                else PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+            if (pm.getComponentEnabledSetting(component) != desired) {
+                pm.setComponentEnabledSetting(component, desired, PackageManager.DONT_KILL_APP)
+            }
+        }
+    }
 
     /** `widget.render@1` result: which templates and launcher sizes this host supports. */
     fun renderResult(): JSONObject = JSONObject()
@@ -172,7 +190,7 @@ object PluginWidgets {
         val pending = PendingIntent.getBroadcast(
             context,
             REQUEST_COUNTDOWN,
-            Intent(context, PluginWidgetSmallProvider::class.java).setAction(ACTION_REFRESH),
+            Intent(context, PluginWidgetEventReceiver::class.java).setAction(ACTION_REFRESH),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val now = System.currentTimeMillis()

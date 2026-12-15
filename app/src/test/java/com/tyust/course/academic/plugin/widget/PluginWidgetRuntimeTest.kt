@@ -148,6 +148,17 @@ class PluginWidgetRuntimeTest {
     private fun publish(view: String, title: String, end: Long? = null) = PluginWidgets.publish(app, pkg.manifest,
         JSONObject().put("widgetId", "push").put("viewKey", view).put("snapshot", payload(title, end)))
 
+    @Test fun onlyDeclaredFamiliesAreEnabledUntilTheLastPluginIsRemoved() {
+        fun state(provider: Class<*>) = app.packageManager.getComponentEnabledSetting(ComponentName(app, provider))
+        assertEquals(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED, state(PluginWidgetMediumProvider::class.java))
+        assertEquals(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, state(PluginWidgetSmallProvider::class.java))
+        assertEquals(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, state(PluginWidgetLargeProvider::class.java))
+        PluginWidgets.syncProviders(app, emptyList())
+        PluginWidgets.providerClasses.forEach {
+            assertEquals(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, state(it))
+        }
+    }
+
     @Test fun periodicAndImmediateJobsCarryPluginIdentity() {
         PluginWidgetPullService.schedule(app, pkg.manifest.id)
         PluginWidgetPullService.requestImmediate(app, pkg.manifest.id)

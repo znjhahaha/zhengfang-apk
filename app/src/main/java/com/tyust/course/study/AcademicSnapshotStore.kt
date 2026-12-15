@@ -21,6 +21,16 @@ data class AcademicDataScope(val account: String, val school: String, val endpoi
             .digest(parts.joinToString("") { "${it.length}:$it" }.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
         internal fun accountPrefix(account: String) = digest(listOf(account)) + ":"
+        fun forStudy(account: String, school: SchoolConfig, termFormat: String): AcademicDataScope {
+            val cacheProviders = listOf("study.terms", "study.grades", "study.exams", "study.gradeDetails").joinToString(":") {
+                val manifest = com.tyust.course.academic.plugin.AcademicProviderRegistry.operationProvider(school, it)?.manifest
+                manifest?.id.orEmpty() + ":" + AcademicDataScope.digest(listOf(
+                    com.tyust.course.academic.plugin.PluginJson.canonical(manifest?.json?.optJSONObject("builtinConfig") ?: org.json.JSONObject()),
+                    com.tyust.course.academic.plugin.PluginJson.canonical(manifest?.json?.optJSONObject("studyOptions") ?: org.json.JSONObject())))
+            }
+            return forSchool(account, school, cacheProviders, termFormat)
+        }
+
         fun forSchool(account: String, school: SchoolConfig, provider: String = "", format: String = "") =
             AcademicDataScope(account, school.id, school.fullBasePath, provider, format,
                 digest(listOf(com.tyust.course.academic.plugin.PluginJson.canonical(school.toJson()))))

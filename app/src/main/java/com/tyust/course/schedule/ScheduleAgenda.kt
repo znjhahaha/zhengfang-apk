@@ -4,7 +4,7 @@ import java.util.Calendar
 import java.util.TimeZone
 
 data class ScheduleOccurrence(val course: ScheduleCourseRecord, val startsAt: Long, val endsAt: Long,
-    val originalDate: String = "")
+    val originalDate: String = "", val isExam: Boolean = false)
 data class ScheduleAgenda(
     val week: Int?,
     val today: List<ScheduleOccurrence>,

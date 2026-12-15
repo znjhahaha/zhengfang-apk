@@ -50,6 +50,17 @@ class ScheduleWidgetTest {
         }
     }
 
+    @Test fun everyStyleShowsAnExamLabelInTheCourseName() {
+        val data = snapshot().copy(courses = emptyList())
+        val exam = com.tyust.course.ui.screen.ExamItemUi("数学", "2026-09-07 08:00-10:00", "B", "", "", "")
+        val state = ScheduleWidgetState.from(data, now, exams = listOf(com.tyust.course.study.ExamRecord.manual(data.term, exam)))
+        ScheduleWidgetStyle.entries.forEach { style ->
+            val views = ScheduleWidgetRenderer.views(context, state, 300, 200, style, ScheduleWidgetAppearance(showExams = true))
+            val root = views.apply(context, FrameLayout(context))
+            assertEquals(style.title, "【考试】数学", root.findViewById<TextView>(R.id.widget_name).text.toString())
+        }
+    }
+
     @Before fun setup() { previousZone = TimeZone.getDefault(); TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai")) }
     @After fun teardown() { TimeZone.setDefault(previousZone); ScheduleWidgetNavigation.consume() }
 

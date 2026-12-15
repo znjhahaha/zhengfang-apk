@@ -41,6 +41,7 @@ abstract class PluginWidgetProvider : AppWidgetProvider() {
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
             Intent.ACTION_DATE_CHANGED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
             -> {
                 PluginWidgets.refreshAll(context)
                 // Boot/time changes invalidate any pulled snapshot; jobs are persisted so only enqueue reads.
@@ -68,6 +69,9 @@ abstract class PluginWidgetProvider : AppWidgetProvider() {
         PluginWidgets.rescheduleCountdown(context)
     }
 }
+
+/** Keeps alarms, tap actions and clock changes independent of launcher size availability. */
+class PluginWidgetEventReceiver : PluginWidgetProvider()
 
 /** 1x1 / 2x1 / 4x1 family. */
 class PluginWidgetSmallProvider : PluginWidgetProvider()

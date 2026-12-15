@@ -47,10 +47,11 @@ class ScheduleWidgetAppearanceActivity : ComponentActivity() {
             var blur by rememberSaveable { mutableIntStateOf(saved.blur) }
             var segmented by rememberSaveable { mutableStateOf(saved.segmented) }
             var tomorrow by rememberSaveable { mutableStateOf(saved.tomorrow) }
+            var showExams by rememberSaveable { mutableStateOf(saved.showExams) }
             var busy by remember { mutableStateOf(false) }
             var error by remember { mutableStateOf("") }
             val scope = rememberCoroutineScope()
-            val appearance = ScheduleWidgetAppearance(image, opacity, blur, segmented, tomorrow)
+            val appearance = ScheduleWidgetAppearance(image, opacity, blur, segmented, tomorrow, showExams)
             val latestImage by rememberUpdatedState(image)
             DisposableEffect(Unit) { onDispose {
                 if (isFinishing && latestImage != saved.image) ScheduleWidgetAppearances.discardImage(this@ScheduleWidgetAppearanceActivity, latestImage)
@@ -65,7 +66,7 @@ class ScheduleWidgetAppearanceActivity : ComponentActivity() {
                     } catch (e: Exception) { error = e.message ?: "图片读取失败" } finally { busy = false }
                 }
             }
-            val state = remember { widgetAppearancePreview() }
+            val state = remember(showExams) { widgetAppearancePreview(showExams) }
             val width = if (style == ScheduleWidgetStyle.Single) 160 else 300
             val height = when (style) {
                 ScheduleWidgetStyle.Double, ScheduleWidgetStyle.Grid -> 150
@@ -116,6 +117,12 @@ class ScheduleWidgetAppearanceActivity : ComponentActivity() {
                     }
                     Text("今日课程全部结束后，组件显示“今日课程结束”并列出明日课程；明日没有课时显示“明日无课”。",
                         style = MaterialTheme.typography.bodySmall)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("显示考试日程", Modifier.weight(1f))
+                        Switch(checked = showExams, onCheckedChange = { showExams = it })
+                    }
+                    Text("按时间穿插显示本学期已同步或手动添加的考试。请在成绩页的考试安排中补全日期和起止时间。",
+                        style = MaterialTheme.typography.bodySmall)
                     if (busy) PageLoadingIcon("app.schedule")
                     if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
                     SystemDialogButton(primary = true, enabled = !busy, onClick = {
@@ -131,7 +138,7 @@ class ScheduleWidgetAppearanceActivity : ComponentActivity() {
     }
 }
 
-private fun widgetAppearancePreview(): ScheduleWidgetState {
+private fun widgetAppearancePreview(showExams: Boolean): ScheduleWidgetState {
     val now = System.currentTimeMillis()
     val monday = ScheduleDates.mondayOfWeek(now)
     val calendar = Calendar.getInstance().apply { timeInMillis = now }
@@ -145,5 +152,13 @@ private fun widgetAppearancePreview(): ScheduleWidgetState {
     val courses = listOf(ScheduleCourseRecord("a", "高等数学", "张老师", "博学楼 A205", day, 1, 2, "1-16"),
         ScheduleCourseRecord("b", "计算机网络", "李老师", "明理楼 B302", day, 3, 4, "1-16"),
         ScheduleCourseRecord("c", "大学英语", "陈老师", "博学楼 A102", day, 5, 6, "1-16"))
-    return ScheduleWidgetState.from(ScheduleSnapshot("", "", "", courses, base, now, true), now)
+    val exams = if (showExams) {
+        val date = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date(now))
+        val start = if (calendar.get(Calendar.HOUR_OF_DAY) == 0) "00:00" else clock(-15)
+        val end = if (calendar.get(Calendar.HOUR_OF_DAY) >= 22) "23:59" else clock(75)
+        val exam = com.tyust.course.ui.screen.ExamItemUi("高等数学", "$date $start-$end", "博学楼 A205", "", "期末", "张老师")
+        listOf(com.tyust.course.study.ExamRecord.manual("", exam))
+    } else emptyList()
+    val snapshot = ScheduleSnapshot("", "", "", if (showExams) courses.drop(1) else courses, base, now, true)
+    return ScheduleWidgetState.from(snapshot, now, exams = exams)
 }

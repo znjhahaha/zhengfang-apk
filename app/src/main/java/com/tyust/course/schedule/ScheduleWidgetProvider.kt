@@ -73,7 +73,7 @@ object ScheduleWidgetUpdater {
         started = true
         val app = context.applicationContext
         val refresh = Runnable { update(app) }
-        for (name in listOf("schedule_cache", "schedule_settings", "course_reminders", "course_selector_prefs", "appearance_settings", ScheduleWidgetAppearances.PREFS)) {
+        for (name in listOf("academic_snapshots", "schedule_cache", "schedule_settings", "course_reminders", "course_selector_prefs", "appearance_settings", ScheduleWidgetAppearances.PREFS)) {
             val prefs = app.getSharedPreferences(name, Context.MODE_PRIVATE)
             val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
                 handler.removeCallbacks(refresh)
@@ -99,10 +99,17 @@ object ScheduleWidgetUpdater {
         }
         if (ids.isEmpty()) { cancel(context); ScheduleBackgroundRefresh.sync(context); return }
         val now = System.currentTimeMillis()
-        val state = ScheduleWidgetState.from(activeSnapshot(context), now)
-        var nextRefresh = state.agenda?.nextChangeAt
+        val snapshot = activeSnapshot(context)
+        val courses by lazy { ScheduleWidgetState.from(snapshot, now) }
+        val withExams by lazy {
+            val records = snapshot?.let { ScheduleWidgetExams.read(context, it) }.orEmpty()
+            if (records.isEmpty()) courses else ScheduleWidgetState.from(snapshot, now, exams = records)
+        }
+        var nextRefresh: Long? = null
         ids.forEach { (id, style) ->
             val appearance = ScheduleWidgetAppearances.read(context, id)
+            val state = if (appearance.showExams) withExams else courses
+            nextRefresh = listOfNotNull(nextRefresh, state.agenda?.nextChangeAt).minOrNull()
             if (style == ScheduleWidgetStyle.Countdown && appearance.segmented) {
                 // 按小节倒计时的目标（课间结束、下一小节上课）可能早于整门课的结束；不一起排闹钟，
                 // 边界闹钟会跳过课间，Chronometer 越过 0 后就会显示负数。
