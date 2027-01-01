@@ -117,6 +117,8 @@ fun SettingsRoute(
     var showStartupPageDialog by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var showClassQuietDialog by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val classQuietManager = remember(context) { com.tyust.course.schedule.ClassQuietManager.get(context) }
+    var nextClassNotificationEnabled by remember { mutableStateOf(com.tyust.course.schedule.NextClassNotification.isEnabled(context)) }
+    var gradeAlertEnabled by remember { mutableStateOf(com.tyust.course.study.GradeAlertManager.isEnabled(context)) }
     val pageRevision by PluginPages.revision.collectAsState()
     val startupPages = remember(pageRevision) { PluginPages.registry.pages() }
     val startupRoute = remember(pageRevision) { PluginPages.registry.preferredStartup() }
@@ -350,6 +352,21 @@ fun SettingsRoute(
         onUsageEnabledChange = com.tyust.course.usage.UsageStatsManager::setEnabled,
         classQuietSummary = classQuietManager.status.summary,
         onClassQuietSettings = { showClassQuietDialog = true },
+        nextClassNotificationEnabled = nextClassNotificationEnabled,
+        onNextClassNotificationChange = { enabled ->
+            nextClassNotificationEnabled = enabled
+            com.tyust.course.schedule.NextClassNotification.setEnabled(context, enabled)
+            if (enabled && !com.tyust.course.schedule.NextClassNotification.hasNotificationPermission(context))
+                GlassToaster.show("请先在系统设置中允许通知，常驻通知才能显示")
+        },
+        gradeAlertEnabled = gradeAlertEnabled,
+        gradeAlertSummary = if (gradeAlertEnabled) "后台每 6 小时检查一次，出分后通知" else "后台定时检查，出分后通知",
+        onGradeAlertChange = { enabled ->
+            gradeAlertEnabled = enabled
+            com.tyust.course.study.GradeAlertManager.setEnabled(context, enabled)
+            if (enabled && !com.tyust.course.study.GradeAlertManager.hasNotificationPermission(context))
+                GlassToaster.show("请先在系统设置中允许通知，出分后才能提醒")
+        },
         isSuper = isSuper,
         quotaInfo = quotaInfo,
         canRefreshCookie = canRefreshCookie,

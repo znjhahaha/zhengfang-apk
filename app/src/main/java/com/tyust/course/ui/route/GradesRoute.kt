@@ -413,7 +413,9 @@ private fun LegacyGradesContent(isActive: Boolean) {
         2 -> true
         else -> semesterLoaded || semesterError.isNotBlank()
     } || (!isDemoMode && academicSchool == null))
+    var showDashboard by remember { mutableStateOf(false) }
     GradesScreen(
+        onOpenDashboard = { showDashboard = true },
         semesterError = semesterError, overallError = overallError, examError = examError,
         currentTab = currentTab,
         onTabChange = ::chooseTab,
@@ -496,6 +498,11 @@ private fun LegacyGradesContent(isActive: Boolean) {
             }
         }
     )
+    if (showDashboard) {
+        com.tyust.course.ui.system.GlassSubpage(onDismiss = { showDashboard = false }) { close ->
+            com.tyust.course.ui.screen.AcademicDashboardScreen(grades = overallGrades, onClose = close)
+        }
+    }
 }
 
 // CSV 单元格转义：处理逗号、引号、换行符

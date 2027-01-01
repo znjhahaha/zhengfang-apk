@@ -3,6 +3,7 @@ package com.tyust.course.academic.plugin
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -138,6 +139,10 @@ class NativeCapabilityHost internal constructor(
         if (request != null && (request.has("scopeGrant") || request.has("credentials") || request.optJSONObject("bindings")?.has("body") == true) &&
             (name == "network.request" && effect.getInt("version") < 5 || name != "network.request" && effect.getInt("version") < 3))
             throw PluginException(PluginErrorCode.UNSUPPORTED, "学校范围或组合凭据需要新版请求能力")
+        if (name == "notifications.post" && input.has("pageId") &&
+            (effect.getInt("version") < 2 || PluginJson.objects(pkg.manifest.json.optJSONArray("requires") ?: JSONArray())
+                .none { it.optString("name") == "notifications.post" && it.optInt("version") >= 2 }))
+            throw PluginException(PluginErrorCode.UNSUPPORTED, "通知点击跳转需要声明并调用 notifications.post 版本 2")
         if (name == "device.location.pick" && input.has("query") &&
             (effect.getInt("version") < 2 || PluginJson.objects(pkg.manifest.json.optJSONArray("requires") ?: JSONArray())
                 .none { it.optString("name") == "device.location.pick" && it.optInt("version") >= 2 }))
@@ -365,6 +370,15 @@ class NativeCapabilityHost internal constructor(
                 "notifications.post" -> {
                     val grant = pkg.manifest.id + ":" + PluginJson.sha256((namespace + "notifications").toByteArray())
                     val foreground = foregroundGrant?.workflow != null
+                    // Validate the deep link before asking for consent so a rejected target never grants permission.
+                    val route = input.optString("pageId").takeIf { it.isNotBlank() }?.let { requested ->
+                        if (requested in PluginPageRegistry.builtins.map { it.id }) requested
+                        else {
+                            val own = if (requested.contains('/')) requested else "${pkg.manifest.id}/$requested"
+                            if (PluginPages.registry.page(own)?.pluginId != pkg.manifest.id) denied("通知只能打开宿主页面或本插件已注册的页面")
+                            own
+                        }
+                    }
                     if (!foreground && !prefs.getBoolean(grant, false)) {
                         confirm(flow, "允许通知", "允许 ${pkg.manifest.name} 在任务完成时发送通知？")
                         if (!withContext(Dispatchers.Main) { interaction!!.notificationPermission() }) denied("通知权限未获允许")
@@ -377,9 +391,22 @@ class NativeCapabilityHost internal constructor(
                     } else {
                         val channel = "plugin_${PluginJson.sha256(pkg.manifest.id.toByteArray()).take(16)}"
                         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel(channel, pkg.manifest.name, NotificationManager.IMPORTANCE_DEFAULT))
-                        val notification = NotificationCompat.Builder(app, channel).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(input.getString("title")).setContentText(input.getString("body")).setSubText(pkg.manifest.name).setAutoCancel(true).build()
-                        try { manager.notify(namespace, input.getInt("id"), notification) } catch (e: SecurityException) { if (!foreground) throw e }
+                        val id = input.getInt("id")
+                        val builder = NotificationCompat.Builder(app, channel).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(input.getString("title")).setContentText(input.getString("body")).setSubText(pkg.manifest.name).setAutoCancel(true)
+                        if (route != null) {
+                            val open = Intent(app, com.tyust.course.MainActivity::class.java).apply {
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                                data = Uri.Builder().scheme("plugin-notification").authority(pkg.manifest.id).appendPath(namespace).appendPath(id.toString()).build()
+                                putExtra("pageId", route)
+                            }
+                            builder.setContentIntent(PendingIntent.getActivity(app, id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+                        }
+                        try { manager.notify(namespace, id, builder.build()) } catch (e: SecurityException) { if (!foreground) throw e }
                     }
+                    JSONObject.NULL
+                }
+                "notifications.cancel" -> {
+                    app.getSystemService(NotificationManager::class.java).cancel(namespace, input.getInt("id"))
                     JSONObject.NULL
                 }
                 "pages.register" -> {
@@ -553,6 +580,6 @@ class NativeCapabilityHost internal constructor(
             catch (e: Exception) { throw PluginException(PluginErrorCode.NOT_OPEN, "定位未完成，请开启定位后重试") }
         }
         val PLATFORM = setOf("privacy.status", "privacy.revoke", "pages.register", "pages.open", "pages.close", "pages.unregister", "accounts.select", "accounts.remove", "services.discover", "services.call", "workflow.prepare", "workflow.step", "workflow.reconcile", "workflow.cancel", "workflow.list", "academic.study.snapshot", "academic.study.refresh", "academic.schedule.preview", "academic.schedule.confirm", "academic.session.authorize", "academic.session.request", "academic.session.revoke")
-        val IMPLEMENTED = setOf("auth.service", "network.scope.authorize", "device.profile", "userscript.interact", "userscript.action", "device.location.pick", "images.match", "images.puzzle", "browser.session.open", "browser.session.status", "browser.session.close", "userscript.configure", "records.upsert", "records.query", "ui.viewport", "ui.components", "ui.navigation", "ui.date.pick", "ui.time.pick", "ui.datetime.pick", "ui.time.range.pick", "network.request", "storage.get", "storage.set", "storage.remove", "auth.prompt", "credentials.find", "credentials.remove", "session.save", "session.restore", "session.clear", "files.pick", "files.create", "files.read", "files.write", "files.remove", "files.download", "files.upload", "files.open", "files.share", "device.clipboard.read", "device.clipboard.write", "device.haptic", "tasks.schedule", "tasks.cancel", "tasks.list", "notifications.post", "navigation.page", "navigation.back", "navigation.url", "runtime.cancel", "data.query", "widget.render", "widget.publish", "userscript.status", "userscript.update", "userscript.rollback", "userscript.start", "userscript.control", "tasks.foreground.start", "tasks.foreground.stop", "tasks.foreground.list", "device.scan", "device.location", "device.photo")
+        val IMPLEMENTED = setOf("auth.service", "network.scope.authorize", "device.profile", "userscript.interact", "userscript.action", "device.location.pick", "images.match", "images.puzzle", "browser.session.open", "browser.session.status", "browser.session.close", "userscript.configure", "records.upsert", "records.query", "ui.viewport", "ui.components", "ui.navigation", "ui.date.pick", "ui.time.pick", "ui.datetime.pick", "ui.time.range.pick", "network.request", "storage.get", "storage.set", "storage.remove", "auth.prompt", "credentials.find", "credentials.remove", "session.save", "session.restore", "session.clear", "files.pick", "files.create", "files.read", "files.write", "files.remove", "files.download", "files.upload", "files.open", "files.share", "device.clipboard.read", "device.clipboard.write", "device.haptic", "tasks.schedule", "tasks.cancel", "tasks.list", "notifications.post", "notifications.cancel", "navigation.page", "navigation.back", "navigation.url", "runtime.cancel", "data.query", "widget.render", "widget.publish", "userscript.status", "userscript.update", "userscript.rollback", "userscript.start", "userscript.control", "tasks.foreground.start", "tasks.foreground.stop", "tasks.foreground.list", "device.scan", "device.location", "device.photo")
     }
 }

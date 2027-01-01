@@ -239,6 +239,11 @@ private fun AcademicGradesContent(school: SchoolConfig, account: String, provide
     val currentReport = termReports[semester]
     val semesterGrades = remember(currentReport, session.token) { currentReport?.grades.orEmpty().map(::gradeUi) }
     val overallGrades = remember(report, session.token) { report.grades.map(::gradeUi) }
+    LaunchedEffect(report, account, session.token) {
+        if (report.grades.isNotEmpty() && !UserManager.getInstance().isDemoMode) {
+            runCatching { GradeAlertManager.recordSeen(context, account, report.grades) }
+        }
+    }
     // Keep the saved label visible while a catalog is loading or temporarily unavailable.
     val displayTerms = remember(terms, semester, browse.termLabel) {
         if (semester.isNotBlank() && terms.none { it.id == semester })
@@ -256,6 +261,7 @@ private fun AcademicGradesContent(school: SchoolConfig, account: String, provide
         else -> termReports.containsKey(semester) || error.isNotBlank() || selectionError.isNotBlank() ||
             (catalogAttempted && !catalogLoading && terms.isEmpty() && (reportLoaded || overallError.isNotBlank())) || supportedTabs.isEmpty()
     })
+    var showDashboard by rememberSaveable { mutableStateOf(false) }
     GradesScreen(currentTab = tab, onTabChange = ::chooseTab,
         semesterGrades = semesterGrades, semesters = semesterIds, semesterLabels = semesterLabels,
         currentSemester = semester, onSemesterChange = { semesterChosen = true; chooseTerm(it, semesterLabels[it].orEmpty()); error = "" },
@@ -270,11 +276,17 @@ private fun AcademicGradesContent(school: SchoolConfig, account: String, provide
         semesterError = selectionError.ifBlank { error }.ifBlank { if (terms.isEmpty()) catalogError.ifBlank { overallError } else "" },
         overallError = overallError, examError = examError,
         onExportGrades = { exportAcademicGrades(context, it) }, supportedTabs = supportedTabs,
+        onOpenDashboard = { showDashboard = true },
         semestersLoading = catalogLoading, semestersError = catalogError,
         onRefreshSemesters = {
             revision++
             if (!com.tyust.course.academic.plugin.AcademicProviderRegistry.hasCapability(school, "study.terms")) overallRevision++
         })
+    if (showDashboard) {
+        com.tyust.course.ui.system.GlassSubpage(onDismiss = { showDashboard = false }) { close ->
+            com.tyust.course.ui.screen.AcademicDashboardScreen(grades = overallGrades, onClose = close)
+        }
+    }
 }
 
 private fun exportAcademicGrades(context: Context, grades: List<GradeItemUi>) {

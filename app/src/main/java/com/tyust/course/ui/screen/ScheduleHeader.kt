@@ -18,6 +18,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
@@ -84,6 +85,7 @@ fun WeekHeaderCompact(
     onExportClick: () -> Unit = {},
     isNextSemester: Boolean = false,
     onToggleSemester: () -> Unit = {},
+    onShareCardClick: () -> Unit = {},
     collapseFraction: Float = 0f,
     sampleBackdrop: Backdrop? = null,
     weekOffset: Float = 0f,
@@ -177,6 +179,7 @@ fun WeekHeaderCompact(
                     ScheduleViewToggle(dayView, onDayView, controlBackdrop)
                     SystemActionMenu("更多课表操作", listOf(
                         SystemMenuAction("同步课表", Icons.Outlined.Refresh, onSyncClick),
+                        SystemMenuAction("分享课表卡片", Icons.Outlined.Image, onShareCardClick),
                         SystemMenuAction("导出课表", Icons.Outlined.Share, onExportClick),
                         SystemMenuAction("添加课程", Icons.Outlined.Add, onAddClick),
                         SystemMenuAction("桌面组件", Icons.Outlined.Widgets, onWidgetClick),

@@ -108,6 +108,11 @@ fun SettingsScreen(
     onUsageEnabledChange: (Boolean) -> Unit = {},
     classQuietSummary: String = "按课表静音，下课恢复原来的声音模式",
     onClassQuietSettings: () -> Unit = {},
+    nextClassNotificationEnabled: Boolean = false,
+    onNextClassNotificationChange: (Boolean) -> Unit = {},
+    gradeAlertEnabled: Boolean = false,
+    gradeAlertSummary: String = "后台定时检查，出分后通知",
+    onGradeAlertChange: (Boolean) -> Unit = {},
     isSuper: Boolean = false,
     quotaInfo: String = "",
     canRefreshCookie: Boolean = false,
@@ -262,10 +267,31 @@ fun SettingsScreen(
                 )
             }
 
-            InsetGroupedSection(Modifier.moduleEntrance(3), header = "课表自动化") {
+            InsetGroupedSection(Modifier.moduleEntrance(3), header = "自动化与提醒") {
                 SettingsRow(icon = Icons.Outlined.VolumeOff, iconTint = MaterialTheme.colorScheme.primary,
                     title = "上课自动静音", subtitle = classQuietSummary,
-                    onClick = onClassQuietSettings, showDivider = false)
+                    onClick = onClassQuietSettings)
+                InsetGroupedRow(
+                    title = "下一节课常驻通知",
+                    subtitle = if (nextClassNotificationEnabled) "已在通知栏常驻显示，上下课自动切换" else "在通知栏常驻显示当前或下一节课",
+                    trailing = {
+                        LiquidSwitch(
+                            checked = nextClassNotificationEnabled,
+                            onCheckedChange = onNextClassNotificationChange
+                        )
+                    }
+                )
+                InsetGroupedRow(
+                    title = "新成绩发布提醒",
+                    subtitle = gradeAlertSummary,
+                    showDivider = false,
+                    trailing = {
+                        LiquidSwitch(
+                            checked = gradeAlertEnabled,
+                            onCheckedChange = onGradeAlertChange
+                        )
+                    }
+                )
             }
 
             InsetGroupedSection(Modifier.moduleEntrance(3), header = "应用与支持") {
