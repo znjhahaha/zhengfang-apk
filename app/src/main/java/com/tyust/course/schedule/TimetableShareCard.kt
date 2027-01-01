@@ -87,27 +87,65 @@ object TimetableShareCardBuilder {
         ScheduleDates.firstWeekDate(base?.firstWeekDate, zone)
 }
 
+/** 纯文本排版：宽度测量由调用方提供，便于在 JVM 单元测试中验证换行与省略。 */
+internal object TimetableShareCardText {
+    /** 按宽度换行并保留完整文本；优先在空格处断行，中文等无空格文本按字符断行。 */
+    fun wrap(text: String, maxWidth: Float, measure: (String) -> Float): List<String> {
+        if (text.isEmpty()) return emptyList()
+        val result = mutableListOf<String>()
+        for (paragraph in text.replace("\r\n", "\n").replace('\r', '\n').split('\n')) {
+            if (paragraph.isEmpty()) { result += ""; continue }
+            if (measure(paragraph) <= maxWidth) { result += paragraph.trimEnd(); continue }
+            var remaining = paragraph
+            while (remaining.isNotEmpty()) {
+                if (measure(remaining) <= maxWidth) { result += remaining.trimEnd(); break }
+                var end = remaining.length
+                while (end > 1 && measure(remaining.substring(0, end)) > maxWidth) end--
+                // 尽量在空格处断开，避免把英文单词拆开。
+                val lastSpace = remaining.lastIndexOf(' ', end - 1)
+                if (lastSpace > 0 && remaining.substring(0, lastSpace).isNotBlank()) end = lastSpace
+                val line = remaining.substring(0, end).trimEnd()
+                if (line.isNotEmpty()) result += line
+                remaining = remaining.substring(end).trimStart()
+                // 防止宽度过窄导致死循环。
+                if (line.isEmpty() && remaining.isNotEmpty()) {
+                    result += remaining.substring(0, 1); remaining = remaining.substring(1).trimStart()
+                }
+            }
+        }
+        return result
+    }
+
+    fun ellipsize(text: String, maxWidth: Float, measure: (String) -> Float): String {
+        if (measure(text) <= maxWidth) return text
+        val ellipsis = "…"
+        var end = text.length
+        while (end > 0 && measure(text.substring(0, end) + ellipsis) > maxWidth) end--
+        return if (end == 0) "" else text.substring(0, end) + ellipsis
+    }
+}
+
 object TimetableShareCardRenderer {
     private val palette = listOf(
         0xFF5C6BC0, 0xFF42A5F5, 0xFF66BB6A, 0xFFFFA726,
         0xFFAB47BC, 0xFFEF5350, 0xFF26C6DA, 0xFF8D6E63
     ).map { it.toInt() }
 
+    private const val LINE_HEIGHT = 23f
+    private const val FIRST_BASELINE = 27f
+    private const val BLOCK_BOTTOM_PADDING = 6f
+    private const val MIN_ROW_HEIGHT = 78f
+    private const val MAX_ROW_HEIGHT = 240f
+
     fun render(model: TimetableShareCardModel, width: Int = 1080, density: Float = 2.625f): Bitmap {
         val pad = 44f
         val titleSize = 44f
         val subtitleSize = 22f
         val dayHeader = 60f
-        val rowHeight = 78f
         val timeWidth = 96f
         val gap = 8f
         val headerHeight = 148f
         val footerHeight = 52f
-        val gridHeight = model.periods.size * rowHeight
-        val height = (pad + headerHeight + dayHeader + gridHeight + footerHeight + pad).toInt().coerceAtLeast(320)
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        canvas.drawColor(0xFFF2F5FA.toInt())
 
         fun paint(size: Float, color: Int, bold: Boolean = false) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = size; this.color = color
@@ -122,15 +160,53 @@ object TimetableShareCardRenderer {
         val blockSub = paint(17f, 0xD9FFFFFF.toInt())
         val line = paint(1f, 0xFFE2E8F0.toInt())
 
-        canvas.drawText(model.title, pad, pad + titleSize, titlePaint)
-        if (model.subtitle.isNotBlank()) canvas.drawText(model.subtitle, pad, pad + titleSize + 34f, subtitlePaint)
-
-        val gridTop = pad + headerHeight
-        val timeLeft = pad
         val gridLeft = pad + timeWidth
         val gridWidth = width - pad - gridLeft
         val colWidth = gridWidth / model.days.size
+
+        // 课程块（同一格重叠时并排显示）：先算分栏与文字，再按最长的课程名决定行高。
+        val blocks = model.blocks.filter { block ->
+            val dayIndex = model.days.indexOfFirst { it.day == block.day }
+            val startIndex = model.periods.indexOfFirst { it.period == block.startPeriod }
+            val endIndex = model.periods.indexOfLast { it.period == block.endPeriod }
+            dayIndex >= 0 && startIndex >= 0 && endIndex >= startIndex
+        }
+        val lanes = computeLanes(blocks)
+        fun blockWidth(block: TimetableShareBlock): Float {
+            val lane = lanes[block] ?: (0 to 1)
+            return (colWidth - gap) / lane.second - 24f
+        }
+        fun titleLines(block: TimetableShareBlock, size: Float, maxWidth: Float): List<String> =
+            TimetableShareCardText.wrap(block.name, maxWidth) { text ->
+                if (size == 23f) blockTitle.measureText(text) else paint(size, 0xFFFFFFFF.toInt(), true).measureText(text)
+            }
+        fun subLines(block: TimetableShareBlock, maxWidth: Float): List<Pair<String, Paint>> = buildList {
+            if (model.showTeacher && block.teacher.isNotBlank())
+                TimetableShareCardText.ellipsize(block.teacher, maxWidth) { blockSub.measureText(it) }.takeIf(String::isNotEmpty)?.let { add(it to blockSub) }
+            if (model.showLocation && block.location.isNotBlank())
+                TimetableShareCardText.ellipsize(block.location, maxWidth) { blockSub.measureText(it) }.takeIf(String::isNotEmpty)?.let { add(it to blockSub) }
+        }
+        fun endIndex(block: TimetableShareBlock) = model.periods.indexOfLast { it.period == block.endPeriod }
+        fun startIndex(block: TimetableShareBlock) = model.periods.indexOfFirst { it.period == block.startPeriod }
+        var rowHeight = MIN_ROW_HEIGHT
+        blocks.forEach { block ->
+            val maxWidth = blockWidth(block)
+            val nameLines = titleLines(block, 23f, maxWidth)
+            val total = nameLines.size + subLines(block, maxWidth).size
+            val required = FIRST_BASELINE + (total - 1).coerceAtLeast(0) * LINE_HEIGHT + BLOCK_BOTTOM_PADDING
+            val span = (endIndex(block) - startIndex(block) + 1).coerceAtLeast(1)
+            rowHeight = maxOf(rowHeight, ((required + gap) / span).coerceAtMost(MAX_ROW_HEIGHT))
+        }
+        val gridHeight = model.periods.size * rowHeight
+        val gridTop = pad + headerHeight
         val gridBottom = gridTop + dayHeader + gridHeight
+        val height = (pad + headerHeight + dayHeader + gridHeight + footerHeight + pad).toInt().coerceAtLeast(320)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(0xFFF2F5FA.toInt())
+
+        canvas.drawText(model.title, pad, pad + titleSize, titlePaint)
+        if (model.subtitle.isNotBlank()) canvas.drawText(model.subtitle, pad, pad + titleSize + 34f, subtitlePaint)
 
         // 表头日期
         model.days.forEachIndexed { index, day ->
@@ -141,8 +217,8 @@ object TimetableShareCardRenderer {
         // 节次时间
         model.periods.forEachIndexed { index, period ->
             val top = gridTop + dayHeader + index * rowHeight
-            drawCentered(canvas, period.period.toString(), timeLeft + timeWidth / 2f, top + rowHeight / 2f - 2f, dayPaint)
-            if (period.start.isNotBlank()) drawCentered(canvas, period.start, timeLeft + timeWidth / 2f, top + rowHeight / 2f + 18f, timePaint)
+            drawCentered(canvas, period.period.toString(), pad + timeWidth / 2f, top + rowHeight / 2f - 2f, dayPaint)
+            if (period.start.isNotBlank()) drawCentered(canvas, period.start, pad + timeWidth / 2f, top + rowHeight / 2f + 18f, timePaint)
         }
         // 网格线
         for (i in 0..model.days.size) {
@@ -153,40 +229,42 @@ object TimetableShareCardRenderer {
             val y = gridTop + dayHeader + i * rowHeight
             canvas.drawLine(gridLeft, y, width - pad, y, line)
         }
-        // 课程块（同一格重叠时并排显示）
-        val blocks = model.blocks.filter { block ->
-            val dayIndex = model.days.indexOfFirst { it.day == block.day }
-            val startIndex = model.periods.indexOfFirst { it.period == block.startPeriod }
-            val endIndex = model.periods.indexOfLast { it.period == block.endPeriod }
-            dayIndex >= 0 && startIndex >= 0 && endIndex >= startIndex
-        }
-        val lanes = computeLanes(blocks)
         blocks.forEach { block ->
             val dayIndex = model.days.indexOfFirst { it.day == block.day }
-            val startIndex = model.periods.indexOfFirst { it.period == block.startPeriod }
-            val endIndex = model.periods.indexOfLast { it.period == block.endPeriod }
             val lane = lanes[block] ?: (0 to 1)
             val cellLeft = gridLeft + colWidth * dayIndex + gap / 2f
             val cellWidth = colWidth - gap
             val laneWidth = cellWidth / lane.second
             val left = cellLeft + laneWidth * lane.first
-            val top = gridTop + dayHeader + startIndex * rowHeight + gap / 2f
-            val bottom = gridTop + dayHeader + (endIndex + 1) * rowHeight - gap / 2f
+            val top = gridTop + dayHeader + startIndex(block) * rowHeight + gap / 2f
+            val bottom = gridTop + dayHeader + (endIndex(block) + 1) * rowHeight - gap / 2f
             val rect = RectF(left + 2f, top, left + laneWidth - 2f, bottom)
             val blockPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = palette[block.colorIndex % palette.size] }
             canvas.drawRoundRect(rect, 14f, 14f, blockPaint)
             val textLeft = rect.left + 10f
-            val maxWidth = rect.width() - 20f
-            var baseline = rect.top + 27f
-            val lines = buildList {
-                add(block.name to blockTitle)
-                if (model.showTeacher && block.teacher.isNotBlank()) add(block.teacher to blockSub)
-                if (model.showLocation && block.location.isNotBlank()) add(block.location to blockSub)
+            val maxWidth = blockWidth(block)
+            val subs = subLines(block, maxWidth)
+            val availableTextHeight = rect.height() - BLOCK_BOTTOM_PADDING
+            val capacity = (((availableTextHeight - FIRST_BASELINE) / LINE_HEIGHT).toInt() + 1).coerceAtLeast(1)
+            var size = 23f
+            var titlePainter = blockTitle
+            var names = titleLines(block, size, maxWidth)
+            // 课程名必须完整显示：空间不足时逐步缩小字号，而不是截断。
+            while (names.size + subs.size > capacity && size > 12f) {
+                size -= 1f
+                titlePainter = paint(size, 0xFFFFFFFF.toInt(), true)
+                names = TimetableShareCardText.wrap(block.name, maxWidth) { titlePainter.measureText(it) }
             }
-            for ((text, textPaint) in lines) {
-                if (baseline > rect.bottom - 6f) break
-                val fitted = ellipsize(text, textPaint, maxWidth)
-                if (fitted.isNotEmpty()) { canvas.drawText(fitted, textLeft, baseline, textPaint); baseline += 23f }
+            var baseline = rect.top + FIRST_BASELINE
+            for (name in names) {
+                if (baseline > rect.bottom - BLOCK_BOTTOM_PADDING + 0.01f) break
+                canvas.drawText(name, textLeft, baseline, titlePainter)
+                baseline += LINE_HEIGHT
+            }
+            for ((text, textPaint) in subs) {
+                if (baseline > rect.bottom - BLOCK_BOTTOM_PADDING + 0.01f) break
+                canvas.drawText(text, textLeft, baseline, textPaint)
+                baseline += LINE_HEIGHT
             }
         }
         val footer = paint(18f, 0xFF9CA3AF.toInt())
@@ -226,13 +304,6 @@ object TimetableShareCardRenderer {
         canvas.drawText(text, centerX - paint.measureText(text) / 2f, baseline, paint)
     }
 
-    private fun ellipsize(text: String, paint: Paint, maxWidth: Float): String {
-        if (paint.measureText(text) <= maxWidth) return text
-        val ellipsis = "…"
-        var end = text.length
-        while (end > 0 && paint.measureText(text.substring(0, end) + ellipsis) > maxWidth) end--
-        return if (end == 0) "" else text.substring(0, end) + ellipsis
-    }
 }
 
 internal object TimetableShareCardSharer {

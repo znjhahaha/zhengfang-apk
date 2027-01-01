@@ -40,6 +40,8 @@ import androidx.compose.material.icons.outlined.ManageAccounts
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Grade
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.VolumeOff
@@ -272,6 +274,8 @@ fun SettingsScreen(
                     title = "上课自动静音", subtitle = classQuietSummary,
                     onClick = onClassQuietSettings)
                 InsetGroupedRow(
+                    icon = Icons.Outlined.NotificationsActive,
+                    iconTint = MaterialTheme.colorScheme.primary,
                     title = "下一节课常驻通知",
                     subtitle = if (nextClassNotificationEnabled) "已在通知栏常驻显示，上下课自动切换" else "在通知栏常驻显示当前或下一节课",
                     trailing = {
@@ -282,6 +286,8 @@ fun SettingsScreen(
                     }
                 )
                 InsetGroupedRow(
+                    icon = Icons.Outlined.Grade,
+                    iconTint = MaterialTheme.colorScheme.primary,
                     title = "新成绩发布提醒",
                     subtitle = gradeAlertSummary,
                     showDivider = false,

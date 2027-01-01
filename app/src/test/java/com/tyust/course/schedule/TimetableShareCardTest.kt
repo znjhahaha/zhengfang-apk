@@ -48,4 +48,31 @@ class TimetableShareCardTest {
         assertNull(TimetableShareCardBuilder.build(listOf(course("a")), base, 0, zone = zone))
         assertNull(TimetableShareCardBuilder.build(listOf(course("a")), null, 1, zone = zone))
     }
+
+    @Test fun longCourseNamesWrapInFullInsteadOfTruncating() {
+        val measure: (String) -> Float = { it.length * 10f }
+        val name = "毛泽东思想和中国特色社会主义理论体系概论"
+        val lines = TimetableShareCardText.wrap(name, 50f, measure)
+        assertEquals(name, lines.joinToString(""))
+        assertTrue(lines.size >= 4)
+        assertTrue(lines.all { it.isNotEmpty() && measure(it) <= 50f })
+    }
+
+    @Test fun wrapPrefersSpacesAndKeepsAllText() {
+        val measure: (String) -> Float = { it.length * 10f }
+        val text = "Advanced Mathematics"
+        val lines = TimetableShareCardText.wrap(text, 110f, measure)
+        assertEquals(listOf("Advanced", "Mathematics"), lines)
+        assertEquals(text, lines.joinToString(" "))
+        assertEquals(listOf("短名"), TimetableShareCardText.wrap("短名", 100f, measure))
+        assertEquals(emptyList<String>(), TimetableShareCardText.wrap("", 100f, measure))
+    }
+
+    @Test fun ellipsizeOnlyWhenTooWide() {
+        val measure: (String) -> Float = { it.length * 10f }
+        assertEquals("高等数学", TimetableShareCardText.ellipsize("高等数学", 40f, measure))
+        val shortened = TimetableShareCardText.ellipsize("高等数学", 30f, measure)
+        assertTrue(shortened.endsWith("…"))
+        assertTrue(measure(shortened) <= 30f)
+    }
 }

@@ -218,12 +218,19 @@ class PluginCenterActivity : ComponentActivity() {
             else -> "查看详情"
         }
 
+        val bundledSchoolPackages = remember(generation) {
+            AcademicProviderRegistry.knownPackages().filter { it.bundled && AcademicProviderRegistry.isBuiltinSchoolPackage(it) }
+        }
+        // 已安装列表同时展示 App 内置的真实学校适配（如湖北汽车工业学院），用户无需额外安装。
+        val listedPackages = remember(packages, bundledSchoolPackages) {
+            (packages + bundledSchoolPackages).distinctBy { it.manifest.id }
+        }
         val schools = remember(generation) { UserManager.getInstance().supportedSchools.toList() }
         val discovered = remember(catalog, school, schools, query, onlySchool, type) {
             PluginDiscovery.filter(catalog, school, query, onlySchool, schools, type)
         }
-        val installedEntries = remember(packages, generation) {
-            packages.map { pkg ->
+        val installedEntries = remember(listedPackages, generation) {
+            listedPackages.map { pkg ->
                 val metadata = if (pkg.official) AcademicProviderRegistry.packages().metadata(pkg.manifest.id) else null
                 JSONObject(pkg.manifest.json.toString()).apply {
                     metadata?.keys()?.forEach { name -> put(name, metadata.get(name)) }
@@ -233,7 +240,7 @@ class PluginCenterActivity : ComponentActivity() {
         val installed = remember(installedEntries, school, schools, query, onlySchool, type) {
             PluginDiscovery.filter(installedEntries, school, query, onlySchool, schools, type)
         }
-        val byId = remember(packages) { packages.associateBy { it.manifest.id } }
+        val byId = remember(listedPackages) { listedPackages.associateBy { it.manifest.id } }
         val discoveryScroll = rememberLazyListState()
         val installedScroll = rememberLazyListState()
         val listState = if (installedView) installedScroll else discoveryScroll
@@ -371,7 +378,7 @@ class PluginCenterActivity : ComponentActivity() {
                     items(entries, key = { it.getString("id") }) { entry ->
                         val id = entry.getString("id")
                         val pkg = byId[id]
-                        val upToDate = pkg?.official == true && pkg.manifest.version == entry.optString("version")
+                        val upToDate = pkg != null && (pkg.official || pkg.bundled) && pkg.manifest.version == entry.optString("version")
                         val needsDownload = !installedView && !upToDate
                         val enabled = pkg == null || school == null || AcademicProviderRegistry.isEnabled(id, school)
                         val state = when {
@@ -379,6 +386,7 @@ class PluginCenterActivity : ComponentActivity() {
                             !enabled -> "本校已停用"
                             current?.digest == pkg.digest -> "正在使用"
                             needsDownload -> "有更新"
+                            pkg.bundled -> "App 内置"
                             else -> "已安装"
                         }
                         PluginCard(entry, PluginDiscovery.scope(entry, school), state,

@@ -64,6 +64,10 @@ object AcademicProviderRegistry {
     fun catalog(): PluginCatalogClient = PluginCatalogClient(localEndpoint ?: OFFICIAL_CATALOG_V2, trustedKeys(), packages(), if (localEndpoint == null) OFFICIAL_CATALOG_V3 else null)
     fun knownPackage(id: String): PluginPackage? = installed[id] ?: bundled[id]
     fun knownPackages(): List<PluginPackage> = (bundled + installed).values.toList()
+    /** App 内置的真实学校适配（如湖北汽车工业学院、山东石油化工学院），不含通用协议包。 */
+    fun isBuiltinSchoolPackage(pkg: PluginPackage): Boolean =
+        pkg.bundled && BundledAcademicProviders.definitions.any { it.id == pkg.manifest.id }
+    fun builtinSchoolPackages(): List<PluginPackage> = knownPackages().filter(::isBuiltinSchoolPackage)
     fun installedOverride(pkg: PluginPackage) = store?.activeDigest(pkg.manifest.id) != null
     private fun removalFallback(pkg: PluginPackage, school: SchoolConfig): String? =
         bundled[pkg.manifest.id]?.takeIf { matches(it, school) }?.manifest?.id

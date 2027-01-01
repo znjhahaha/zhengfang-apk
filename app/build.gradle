@@ -88,7 +88,8 @@ android {
         versionCode code
         versionName name
         if (!isReleaseTask) {
-            ndk { abiFilters.addAll(emulatorPreview ? ['x86_64'] : ['arm64-v8a', 'armeabi-v7a']) }
+            // debug / uiPreview / benchmark 只打 arm64-v8a；模拟器联调时用 -PemulatorPreview=true 切到 x86_64。
+            ndk { abiFilters.addAll(emulatorPreview ? ['x86_64'] : ['arm64-v8a']) }
         }
         buildConfigField "String", "FEEDBACK_SIGNING_SECRET", quoteForBuildConfig(feedbackSigningSecret)
         buildConfigField "String", "MAP_CONFIG_CLIENT_SECRET", quoteForBuildConfig(mapConfigClientSecret)

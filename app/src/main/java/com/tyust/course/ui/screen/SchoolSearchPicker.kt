@@ -7,15 +7,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.tyust.course.academic.plugin.*
@@ -26,24 +23,13 @@ import kotlinx.coroutines.*
 
 private data class PendingSchoolInstall(val pkg: PluginPackage, val school: SchoolConfig, val token: Long)
 
-@Composable
-fun SchoolSearchPicker(schools: List<SchoolConfig>, selected: SchoolConfig?, enabled: Boolean,
-    onSelected: (SchoolConfig) -> Unit, onAdded: () -> Unit, onAddManually: (String) -> Unit,
-    onManage: () -> Unit, subtitle: String? = null) {
-    var open by remember { mutableStateOf(false) }
-    InsetGroupedRow(title = selected?.name ?: "搜索学校", subtitle = subtitle ?: "搜索或切换学校",
-        icon = Icons.Default.School, showDivider = false, enabled = enabled, onClick = { open = true },
-        modifier = Modifier.fillMaxWidth().testTag("login-school-picker"),
-        trailing = { Icon(Icons.Default.ChevronRight, "切换学校") })
-    if (open) SchoolSearchDialog(schools, onDismiss = { open = false }, onSelected = {
-        onSelected(it); open = false
-    }, onAdded = onAdded, onAddManually = { open = false; onAddManually(it) },
-        onManage = { open = false; onManage() })
-}
-
+/**
+ * 搜索学校对话框。搜索结果只保留「插件名 / 学校名 / 安装按钮」三个元素，
+ * 学校网址只在确认安装时显示，供用户核对自己的教务系统地址。
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SchoolSearchDialog(schools: List<SchoolConfig>, onDismiss: () -> Unit,
+fun SchoolSearchDialog(schools: List<SchoolConfig>, onDismiss: () -> Unit,
     onSelected: (SchoolConfig) -> Unit, onAdded: () -> Unit, onAddManually: (String) -> Unit,
     onManage: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -57,9 +43,12 @@ private fun SchoolSearchDialog(schools: List<SchoolConfig>, onDismiss: () -> Uni
     var problem by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<PendingSchoolInstall?>(null) }
-    val installed = remember(reload, busy) { AcademicProviderRegistry.knownPackages().filter { it.official && it.manifest.isAcademic }
-        .map { SchoolSearchProvider(it.manifest.id, it.manifest.name, it.manifest.version,
-            AcademicProviderRegistry.school(it), installed = true) } }
+    val installed = remember(reload, busy) {
+        AcademicProviderRegistry.knownPackages()
+            .filter { it.manifest.isAcademic && (it.official || AcademicProviderRegistry.isBuiltinSchoolPackage(it)) }
+            .map { SchoolSearchProvider(it.manifest.id, it.manifest.name, it.manifest.version,
+                AcademicProviderRegistry.school(it), installed = true) }
+    }
     val rows = remember(query, schools, remote, installed) { PluginSchoolSearch.merge(query, schools, remote, installed) }
     fun cancel() { gate.cancel(); job?.cancel(); job = null; busy = false; pending = null }
     fun dismiss() { cancel(); onDismiss() }
@@ -107,7 +96,9 @@ private fun SchoolSearchDialog(schools: List<SchoolConfig>, onDismiss: () -> Uni
         busy = true; problem = null
         job = scope.launch {
             try {
-                val current = AcademicProviderRegistry.knownPackage(provider.id)?.takeIf { it.official }
+                // 内置学校适配（随 App 提供）没有签名，和在线签名包一样可直接选用。
+                val current = AcademicProviderRegistry.knownPackage(provider.id)
+                    ?.takeIf { it.official || AcademicProviderRegistry.isBuiltinSchoolPackage(it) }
                 if (current != null) { bind(current, row.school, token); return@launch }
                 val candidate = AcademicProviderRegistry.catalog().update(provider.id, stageOnly = true)
                 ensureActive()
@@ -137,32 +128,48 @@ private fun SchoolSearchDialog(schools: List<SchoolConfig>, onDismiss: () -> Uni
             if (busy) Text("正在处理适配；可关闭面板取消学校切换。", style = MaterialTheme.typography.bodySmall)
             if (rows.isEmpty() && verified && !loading) Text("没有匹配学校，点击搜索可添加。")
             rows.forEach { row ->
-                InsetGroupedSection(header = row.school.name,
-                    footer = PluginSchoolMatcher.endpoint(row.school).toString() +
-                        if (row.providers.size > 1) " · 选择一个适配提供者" else "") {
-                    val last = row.providers.size - 1
-                    if (row.configured) InsetGroupedRow(title = "使用已配置学校", subtitle = "保留当前地址与适配",
-                        icon = Icons.Default.School, enabled = !busy, showDivider = last >= 0,
-                        onClick = { cancel(); onSelected(row.school) },
-                        trailing = { Icon(Icons.Default.ChevronRight, null) })
-                    if (row.builtin && !row.configured) InsetGroupedRow(title = "使用内置适配", subtitle = "随 App 提供，无需安装",
-                        icon = Icons.Default.School, enabled = !busy, showDivider = last >= 0,
-                        onClick = {
+                val hasConfigured = row.configured
+                val hasBuiltin = row.builtin && !row.configured
+                val total = (if (hasConfigured) 1 else 0) + (if (hasBuiltin) 1 else 0) + row.providers.size
+                var index = 0
+                InsetGroupedSection {
+                    if (hasConfigured) {
+                        val current = index
+                        InsetGroupedRow(title = row.school.name, subtitle = "使用已配置学校",
+                            enabled = !busy, showDivider = current < total - 1,
+                            onClick = { cancel(); onSelected(row.school) },
+                            trailing = {
+                                SystemDialogButton(onClick = { cancel(); onSelected(row.school) }, enabled = !busy) { Text("使用") }
+                            })
+                        index++
+                    }
+                    if (hasBuiltin) {
+                        val current = index
+                        val useBuiltin = {
                             cancel()
                             val manager = UserManager.getInstance()
                             val existing = PluginSchoolSearch.existing(manager.supportedSchools, row.school)
                             val target = existing ?: row.school
                             if (existing == null) manager.addCustomSchool(target)
                             onAdded(); onSelected(target)
-                        }, trailing = { Icon(Icons.Default.ChevronRight, null) })
-                    row.providers.forEachIndexed { index, provider ->
-                        val status = if (provider.installed) "已安装" else provider.incompatibleReason ?: "可安装"
+                        }
+                        InsetGroupedRow(title = row.school.name, subtitle = "使用内置适配",
+                            enabled = !busy, showDivider = current < total - 1,
+                            onClick = useBuiltin,
+                            trailing = { SystemDialogButton(onClick = useBuiltin, enabled = !busy) { Text("使用") } })
+                        index++
+                    }
+                    row.providers.forEach { provider ->
+                        val current = index
                         val available = provider.installed || provider.incompatibleReason == null
-                        InsetGroupedRow(title = provider.name, subtitle = "${provider.version} · $status",
-                            icon = Icons.Default.Extension, enabled = !busy && available, showDivider = index < last,
+                        val label = when { !available -> "不兼容"; provider.installed -> "选择"; else -> "安装" }
+                        InsetGroupedRow(title = provider.name, subtitle = row.school.name,
+                            enabled = !busy && available, showDivider = current < total - 1,
                             onClick = { choose(row, provider) },
-                            trailing = { if (available) Text(if (provider.installed) "选择" else "安装",
-                                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) })
+                            trailing = {
+                                SystemDialogButton(onClick = { choose(row, provider) }, enabled = !busy && available) { Text(label) }
+                            })
+                        index++
                     }
                 }
             }
@@ -174,7 +181,15 @@ private fun SchoolSearchDialog(schools: List<SchoolConfig>, onDismiss: () -> Uni
         Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("版本 ${item.pkg.manifest.version}")
             Text("权限：" + item.pkg.manifest.permissions.joinToString("、").ifBlank { "无额外权限" })
-            Text("网络范围：" + item.pkg.manifest.network.joinToString("\n") { it.optString("origin") + it.optString("pathPrefix") })
+            val endpoint = PluginSchoolMatcher.endpoint(item.school)?.toString().orEmpty()
+            if (endpoint.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text("学校教务系统网址", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(endpoint, style = MaterialTheme.typography.bodyMedium)
+                Text("请确认你们学校的教务系统是否是这个网址", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary)
+            }
         }
     } }
 }
