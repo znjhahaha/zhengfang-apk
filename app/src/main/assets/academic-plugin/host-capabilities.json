@@ -6280,7 +6280,7 @@
   },
   {
     "name": "notifications.post",
-    "version": 1,
+    "version": 2,
     "permission": "notifications",
     "input": {
       "type": "object",
@@ -6297,12 +6297,43 @@
         "body": {
           "type": "string",
           "maxLength": 2000
+        },
+        "pageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
         }
       },
       "required": [
         "id",
         "title",
         "body"
+      ],
+      "additionalProperties": false
+    },
+    "output": {},
+    "cancellable": true,
+    "userGesture": false,
+    "limits": {
+      "maxPerFlow": 32
+    },
+    "web": false
+  },
+  {
+    "name": "notifications.cancel",
+    "version": 1,
+    "permission": "notifications",
+    "input": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        }
+      },
+      "required": [
+        "id"
       ],
       "additionalProperties": false
     },

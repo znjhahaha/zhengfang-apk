@@ -468,6 +468,10 @@ fun ScheduleRoute(isActive: Boolean = true) {
     }
     var showWidgetPicker by rememberSaveable { mutableStateOf(false) }
     if (showWidgetPicker) com.tyust.course.ui.screen.ScheduleWidgetPicker { showWidgetPicker = false }
+    var shareCardModel by remember { mutableStateOf<TimetableShareCardModel?>(null) }
+    shareCardModel?.let { model ->
+        com.tyust.course.ui.screen.TimetableShareCardDialog(model) { shareCardModel = null }
+    }
     com.tyust.course.ui.system.ReportInitialPageReady(courses.isNotEmpty() || hasLocalSchedule ||
         loadIssue != null || (hasInitializedRoute && !isLoading))
     com.tyust.course.ui.system.ReportPageContent(courses.isNotEmpty())
@@ -509,6 +513,21 @@ fun ScheduleRoute(isActive: Boolean = true) {
         onStudyClick = { editingStudyKind = it },
         onAddClick = { editingId = java.util.UUID.randomUUID().toString() },
         onWidgetClick = { showWidgetPicker = true },
+        onShareCardClick = {
+            val snapshot = runCatching {
+                ScheduleRepository(context).snapshot(routeAccountKey, routeSchoolId, resolvedTermId.ifBlank { null })
+            }.getOrNull()
+            val model = snapshot?.let { value ->
+                TimetableShareCardBuilder.build(
+                    courses = value.courses,
+                    base = value.timeBase,
+                    week = currentWeek,
+                    termLabel = UserManager.getInstance().currentSchool?.name.orEmpty(),
+                    showWeekend = displayPreferences.showWeekend || value.courses.any { it.day >= 6 }
+                )
+            }
+            if (model == null) GlassToaster.show("请先设置开学日期并同步课表") else shareCardModel = model
+        },
         onSettingsClick = { settingsTermOverride = null; showSettingsDialog = true },
         onExportClick = {
             if (courses.isEmpty()) {

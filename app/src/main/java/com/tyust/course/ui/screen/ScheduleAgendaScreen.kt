@@ -44,6 +44,7 @@ fun ScheduleScreen(
     onCourseClick: (ScheduleCourseUi) -> Unit,
     onSettingsClick: () -> Unit = {},
     onExportClick: () -> Unit = {},
+    onShareCardClick: () -> Unit = {},
     isNextSemester: Boolean = false,
     onToggleSemester: () -> Unit = {},
     errorMessage: String = "",
@@ -143,7 +144,8 @@ fun ScheduleScreen(
                 },
                 onWeekSelect = ::selectWeek, onTodayClick = ::today,
                 showToday = isNextSemester || shownWeek != actualWeek || shownDay != actualDay,
-                onSyncClick = onRetry, onAddClick = onAddClick, onWidgetClick = onWidgetClick, now = clock)
+                onSyncClick = onRetry, onAddClick = onAddClick, onWidgetClick = onWidgetClick, now = clock,
+                onShareCardClick = onShareCardClick)
         }
     }) { padding ->
         when {

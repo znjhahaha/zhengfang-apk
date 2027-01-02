@@ -54,6 +54,7 @@
         <service android:name=".academic.plugin.PluginForegroundService" android:exported="false" android:foregroundServiceType="dataSync|location" />
         <service android:name=".academic.plugin.NativePluginJobService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
         <service android:name=".academic.plugin.PluginUpdateJobService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
+        <service android:name=".study.GradeAlertJobService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
 
         <provider
             android:name=".manager.AppearanceThemeProvider"
@@ -190,6 +191,15 @@
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <receiver android:name=".schedule.NextClassNotificationReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
             </intent-filter>
         </receiver>
         <receiver android:name=".schedule.ClassQuietReceiver" android:exported="false">

@@ -13,13 +13,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Extension
 import com.tyust.course.ui.system.InsetGroupedRow
+import com.tyust.course.ui.system.InsetGroupedSection
+import com.tyust.course.ui.system.SystemDialogButton
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -230,11 +234,6 @@ fun LoginScreen(
                                 modifier = Modifier.align(Alignment.Center)
                             )
                             
-                            // Settings button
-                            Box(Modifier.align(Alignment.CenterEnd)) {
-                                com.tyust.course.ui.system.SystemIconButton(Icons.Default.Settings, "编辑学校配置",
-                                    { showEditSchoolDialog = true }, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
                         }
                         
                         Spacer(modifier = Modifier.height(8.dp))
@@ -252,20 +251,11 @@ fun LoginScreen(
                         
                         Spacer(modifier = Modifier.height(32.dp))
                         
-                        // School Selector
-                        Text(
-                            text = "选择学校",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.align(Alignment.Start)
-                        )
-                        
-                        Spacer(modifier = Modifier.height(8.dp))
-                        
                         var selectedSchool by remember { mutableStateOf<SchoolConfig?>(null) }
                         var showAddSchoolDialog by remember { mutableStateOf(false) }
                         var showSchoolManagement by remember { mutableStateOf(false) }
+                        var showSchoolSearch by remember { mutableStateOf(false) }
+                        var showAddSchoolOptions by remember { mutableStateOf(false) }
                         var addSchoolName by remember { mutableStateOf("") }
                         
                         // Keep the user's current choice when the list refreshes after add/edit.
@@ -279,26 +269,56 @@ fun LoginScreen(
                             }
                         }
 
-                        val selectedSchoolIndex = schools
-                            .indexOfFirst { it.id == selectedSchool?.id }
-                            .takeIf { it >= 0 }
-                        SchoolSearchPicker(schools, selectedSchool, enabled = !isLoading,
-                            onSelected = { selectedSchool = it; onSchoolSelected(it) }, onAdded = onSchoolAdded,
-                            onAddManually = { addSchoolName = it; showAddSchoolDialog = true },
-                            onManage = { showSchoolManagement = true },
-                            subtitle = if (selectedSchoolIndex == null) com.tyust.course.academic.AcademicCapabilities.FOUR_SYSTEMS
-                                else com.tyust.course.academic.AcademicCapabilities.name(schools[selectedSchoolIndex].academicSystem))
-                        if (onSchoolPlugins != null) {
-                            val providerLabel = remember(selectedSchool, pluginRevision) {
-                                selectedSchool?.let { school ->
-                                    runCatching { com.tyust.course.academic.plugin.AcademicProviderRegistry.resolve(school)?.manifest?.name ?: "内置适配" }
-                                        .getOrDefault("需要选择适配")
-                                } ?: "选择学校后可安装独立适配"
+                        // 搜索学校、插件中心、自定义学校合并到一个「添加学校」入口。
+                        InsetGroupedRow(
+                            title = "添加学校",
+                            subtitle = selectedSchool?.let { "当前：${it.name} · 点击切换或添加" } ?: "搜索学校、安装插件或自定义学校",
+                            icon = Icons.Default.Add,
+                            onClick = { showAddSchoolOptions = true },
+                            showDivider = false,
+                            enabled = !isLoading,
+                            modifier = Modifier.fillMaxWidth().testTag("login-add-school"),
+                            trailing = { Icon(Icons.Default.ChevronRight, "添加学校") }
+                        )
+                        if (showAddSchoolOptions) {
+                            SystemDialog(
+                                onDismissRequest = { showAddSchoolOptions = false },
+                                title = { Text("添加学校") },
+                                confirmButton = { SystemDialogButton(onClick = { showAddSchoolOptions = false }) { Text("关闭") } }
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    InsetGroupedSection {
+                                        InsetGroupedRow(title = "搜索学校", subtitle = "按名称搜索学校并安装适配",
+                                            icon = Icons.Default.Search,
+                                            onClick = { showAddSchoolOptions = false; showSchoolSearch = true },
+                                            trailing = { Icon(Icons.Default.ChevronRight, null) })
+                                        if (onSchoolPlugins != null) {
+                                            InsetGroupedRow(title = "插件中心", subtitle = "管理学校插件与已安装适配",
+                                                icon = Icons.Default.Extension,
+                                                onClick = { showAddSchoolOptions = false; onSchoolPlugins() },
+                                                trailing = { Icon(Icons.Default.ChevronRight, null) })
+                                        }
+                                        InsetGroupedRow(title = "自定义学校", subtitle = "修改当前学校的教务系统地址与类型",
+                                            icon = Icons.Default.Settings, showDivider = false,
+                                            onClick = {
+                                                showAddSchoolOptions = false
+                                                if (selectedSchool != null) showEditSchoolDialog = true
+                                                else { addSchoolName = ""; showAddSchoolDialog = true }
+                                            },
+                                            trailing = { Icon(Icons.Default.ChevronRight, null) })
+                                    }
+                                }
                             }
-                            InsetGroupedRow(title = "学校插件", subtitle = "$providerLabel · 无需登录即可安装",
-                                icon = Icons.Default.Extension, onClick = onSchoolPlugins, showDivider = false,
-                                modifier = Modifier.fillMaxWidth().testTag("login-school-plugins"),
-                                trailing = { Icon(Icons.Default.ChevronRight, "管理学校插件") })
+                        }
+                        if (showSchoolSearch) {
+                            SchoolSearchDialog(
+                                schools = schools,
+                                onDismiss = { showSchoolSearch = false },
+                                onSelected = { school -> selectedSchool = school; onSchoolSelected(school); showSchoolSearch = false },
+                                onAdded = onSchoolAdded,
+                                onAddManually = { name -> showSchoolSearch = false; addSchoolName = name; showAddSchoolDialog = true },
+                                onManage = { showSchoolSearch = false; showSchoolManagement = true }
+                            )
                         }
                         
                         // Add School Dialog
@@ -461,7 +481,7 @@ fun LoginScreen(
                                 val reportContext = androidx.compose.ui.platform.LocalContext.current
                                 TextButton(onClick = { reportContext.startActivity(android.content.Intent(reportContext, com.tyust.course.diagnostics.ErrorReportActivity::class.java)) }) { Text("查看本机错误报告") }
                                 if (onSchoolPlugins != null && !isLoading) TextButton(onClick = onSchoolPlugins) {
-                                    Text("检查学校插件")
+                                    Text("打开插件中心")
                                 }
                             }
                         }

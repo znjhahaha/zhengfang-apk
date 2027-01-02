@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Schedule
@@ -180,7 +181,8 @@ fun GradesScreen(
     syncStatus: String = "",
     onAddExam: (() -> Unit)? = null,
     onEditExam: ((ExamItemUi) -> Unit)? = null,
-    onDeleteExam: ((ExamItemUi) -> Unit)? = null
+    onDeleteExam: ((ExamItemUi) -> Unit)? = null,
+    onOpenDashboard: (() -> Unit)? = null
 ) {
     val availableTabs = listOf(0, 1, 2).filter { it in supportedTabs }.ifEmpty { listOf(0, 1, 2) }
     val tabTitles = availableTabs.map { listOf("学期", "总体", "考试")[it] + if (it in supportedTabs) "" else " · 未适配" }
@@ -312,7 +314,8 @@ fun GradesScreen(
                         error = overallError,
                         listState = overallListState,
                         topInset = contentTopInset,
-                        bottomInset = contentBottomInset
+                        bottomInset = contentBottomInset,
+                        onOpenDashboard = onOpenDashboard
                     )
 
                     else -> ExamScheduleContent(
@@ -367,7 +370,8 @@ private fun OverallGradesContent(
     error: String,
     listState: LazyListState,
     topInset: Dp,
-    bottomInset: Dp
+    bottomInset: Dp,
+    onOpenDashboard: (() -> Unit)? = null
 ) {
     val rowKeys = remember(grades) { gradeRowKeys(grades) }
     when {
@@ -415,6 +419,20 @@ private fun OverallGradesContent(
                             )
                         )
                         GradeDistributionCard(stats = stats)
+                        if (onOpenDashboard != null) {
+                            SystemCard(onClick = onOpenDashboard) {
+                                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("学业看板", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text("学期绩点趋势、成绩分布与目标绩点模拟",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
                         SystemSectionHeader(
                             title = "课程明细",
                             subtitle = "共 ${grades.size} 门课程"

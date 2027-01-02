@@ -228,6 +228,11 @@ class MainActivity : FragmentActivity() {
         com.tyust.course.schedule.CourseReminderNavigation.accept(intent)
         com.tyust.course.schedule.ScheduleWidgetNavigation.accept(intent)
     }
+    override fun onResume() {
+        super.onResume()
+        // 从系统设置授权通知、解除渠道屏蔽或重新回到 App 时立即重新评估常驻通知。
+        com.tyust.course.schedule.NextClassNotification.update(this)
+    }
 }
 
 sealed class BottomNavItem(

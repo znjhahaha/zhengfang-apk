@@ -117,6 +117,14 @@ fun SettingsRoute(
     var showStartupPageDialog by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var showClassQuietDialog by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val classQuietManager = remember(context) { com.tyust.course.schedule.ClassQuietManager.get(context) }
+    var nextClassNotificationEnabled by remember { mutableStateOf(com.tyust.course.schedule.NextClassNotification.isEnabled(context)) }
+    val nextClassPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        com.tyust.course.schedule.NextClassNotification.update(context)
+        if (!granted) GlassToaster.show("未授予通知权限，常驻通知暂时无法显示；授权后会自动出现")
+        else if (!com.tyust.course.schedule.NextClassNotification.hasNotificationPermission(context))
+            GlassToaster.show("请先在系统设置中允许通知和「下一节课常驻通知」渠道，常驻通知才能显示")
+    }
+    var gradeAlertEnabled by remember { mutableStateOf(com.tyust.course.study.GradeAlertManager.isEnabled(context)) }
     val pageRevision by PluginPages.revision.collectAsState()
     val startupPages = remember(pageRevision) { PluginPages.registry.pages() }
     val startupRoute = remember(pageRevision) { PluginPages.registry.preferredStartup() }
@@ -350,6 +358,33 @@ fun SettingsRoute(
         onUsageEnabledChange = com.tyust.course.usage.UsageStatsManager::setEnabled,
         classQuietSummary = classQuietManager.status.summary,
         onClassQuietSettings = { showClassQuietDialog = true },
+        nextClassNotificationEnabled = nextClassNotificationEnabled,
+        onNextClassNotificationChange = { enabled ->
+            nextClassNotificationEnabled = enabled
+            com.tyust.course.schedule.NextClassNotification.setEnabled(context, enabled)
+            if (enabled && !com.tyust.course.schedule.NextClassNotification.hasNotificationPermission(context)) {
+                val needsRuntime = android.os.Build.VERSION.SDK_INT >= 33 &&
+                    androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) !=
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (needsRuntime) {
+                    nextClassPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    GlassToaster.show("请先在系统设置中允许通知，常驻通知才能显示")
+                    runCatching {
+                        context.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
+                    }
+                }
+            }
+        },
+        gradeAlertEnabled = gradeAlertEnabled,
+        gradeAlertSummary = if (gradeAlertEnabled) "后台每 6 小时检查一次，出分后通知" else "后台定时检查，出分后通知",
+        onGradeAlertChange = { enabled ->
+            gradeAlertEnabled = enabled
+            com.tyust.course.study.GradeAlertManager.setEnabled(context, enabled)
+            if (enabled && !com.tyust.course.study.GradeAlertManager.hasNotificationPermission(context))
+                GlassToaster.show("请先在系统设置中允许通知，出分后才能提醒")
+        },
         isSuper = isSuper,
         quotaInfo = quotaInfo,
         canRefreshCookie = canRefreshCookie,

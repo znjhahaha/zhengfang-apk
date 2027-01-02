@@ -32,6 +32,8 @@ class CourseApplication : Application() {
             com.tyust.course.schedule.ScheduleReminderScheduler.get(this).start(this)
             com.tyust.course.schedule.ClassQuietManager.get(this).start(this)
             com.tyust.course.schedule.ScheduleWidgetUpdater.start(this)
+            com.tyust.course.schedule.NextClassNotification.start(this)
+            com.tyust.course.study.GradeAlertManager.start(this)
             com.tyust.course.usage.UsageStatsManager.initialize(this)
             com.tyust.course.survey.SurveyVisitTracker.initialize(this)
         }
