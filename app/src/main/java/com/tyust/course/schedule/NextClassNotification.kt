@@ -26,6 +26,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import java.util.Calendar
+import java.util.TimeZone
 
 /** 纯数据描述，便于单元测试；所有系统调用留在 [NextClassNotification] 中。 */
 internal data class NextClassNotificationContent(
@@ -79,8 +81,23 @@ internal object NextClassNotificationContentBuilder {
 }
 
 /**
+ * 下一次必须重新评估通知的时间。通知没有可展示内容（今天、明天都无课）时也要在议程边界
+ * （通常是次日零点）或兜底的次日零点重试一次，不能只依赖可能不存在的周期任务。
+ */
+internal object NextClassNotificationSchedule {
+    fun nextCheckAt(state: ScheduleWidgetState?, now: Long, zone: TimeZone = TimeZone.getDefault()): Long {
+        state?.agenda?.nextChangeAt?.takeIf { it > now }?.let { return it }
+        return Calendar.getInstance(zone).apply {
+            timeInMillis = now
+            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            add(Calendar.DATE, 1)
+        }.timeInMillis
+    }
+}
+
+/**
  * 通知栏常驻的「当前/下一节课」。只读取本地课表缓存，不做网络请求；
- * 上下课边界使用与小组件相同的非唤醒边界闹钟。
+ * 上下课边界使用与小组件相同的边界闹钟（内容变化时短暂唤醒设备）。
  */
 object NextClassNotification {
     const val ACTION_REFRESH = "com.tyust.course.action.NEXT_CLASS_NOTIFICATION"
@@ -101,7 +118,13 @@ object NextClassNotification {
         val manager = context.getSystemService(NotificationManager::class.java)
         val runtime = Build.VERSION.SDK_INT < 33 ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        return runtime && NotificationManagerCompat.from(context).areNotificationsEnabled() && manager != null
+        if (!runtime || manager == null || !NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+        // 系统设置里单独关闭这个渠道时 notify 会被静默丢弃，必须视为没有权限。
+        if (Build.VERSION.SDK_INT >= 26) {
+            val channel = manager.getNotificationChannel(CHANNEL)
+            if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) return false
+        }
+        return true
     }
 
     fun setEnabled(context: Context, enabled: Boolean) {
@@ -133,7 +156,16 @@ object NextClassNotification {
 
     fun update(context: Context) {
         val app = context.applicationContext
-        if (!isEnabled(app) || !hasNotificationPermission(app)) {
+        if (!isEnabled(app)) {
+            cancelAlarm(app)
+            NotificationManagerCompat.from(app).cancel(NOTIFICATION_ID)
+            ScheduleBackgroundRefresh.sync(app)
+            return
+        }
+        // 只要开关是打开的，就先保证周期任务存在：即使此刻没有权限/课表/可展示内容，
+        // 后面也会被周期任务和重新授权、回到前台时的 update() 重新评估。
+        ScheduleBackgroundRefresh.sync(app)
+        if (!hasNotificationPermission(app)) {
             cancelAlarm(app)
             NotificationManagerCompat.from(app).cancel(NOTIFICATION_ID)
             return
@@ -149,53 +181,52 @@ object NextClassNotification {
         val state = ScheduleWidgetState.from(snapshot, now, exams = exams)
         val content = NextClassNotificationContentBuilder.build(state)
         if (content == null) {
-            cancelAlarm(app)
             NotificationManagerCompat.from(app).cancel(NOTIFICATION_ID)
-            return
-        }
-        val manager = app.getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= 26) {
-            manager.createNotificationChannel(NotificationChannel(CHANNEL, "下一节课常驻通知",
-                NotificationManager.IMPORTANCE_LOW).apply {
-                description = "在通知栏常驻显示当前或下一节课，以及距上课/下课时间"
-                setShowBadge(false)
-            })
-        }
-        val open = Intent(app, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            data = Uri.Builder().scheme("next-class").authority("open").build()
-            putExtra("pageId", PluginPageRegistry.SCHEDULE)
-        }
-        val contentIntent = PendingIntent.getActivity(app, NOTIFICATION_ID, open,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val builder = NotificationCompat.Builder(app, CHANNEL)
-            .setSmallIcon(R.drawable.ic_course_reminder)
-            .setContentTitle(content.title)
-            .setContentText(content.text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(content.text))
-            .setSubText(content.subText.takeIf(String::isNotBlank))
-            .setContentIntent(contentIntent)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setShowWhen(content.whenAt != null)
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-        if (content.whenAt != null) {
-            builder.setWhen(content.whenAt)
-            if (content.chronometer) {
-                builder.setUsesChronometer(true)
-                if (Build.VERSION.SDK_INT >= 24) builder.setChronometerCountDown(content.countDown)
+        } else {
+            val manager = app.getSystemService(NotificationManager::class.java)
+            if (Build.VERSION.SDK_INT >= 26) {
+                manager.createNotificationChannel(NotificationChannel(CHANNEL, "下一节课常驻通知",
+                    NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "在通知栏常驻显示当前或下一节课，以及距上课/下课时间"
+                    setShowBadge(false)
+                })
             }
+            val open = Intent(app, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                data = Uri.Builder().scheme("next-class").authority("open").build()
+                putExtra("pageId", PluginPageRegistry.SCHEDULE)
+            }
+            val contentIntent = PendingIntent.getActivity(app, NOTIFICATION_ID, open,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val builder = NotificationCompat.Builder(app, CHANNEL)
+                .setSmallIcon(R.drawable.ic_course_reminder)
+                .setContentTitle(content.title)
+                .setContentText(content.text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(content.text))
+                .setSubText(content.subText.takeIf(String::isNotBlank))
+                .setContentIntent(contentIntent)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setShowWhen(content.whenAt != null)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            if (content.whenAt != null) {
+                builder.setWhen(content.whenAt)
+                if (content.chronometer) {
+                    builder.setUsesChronometer(true)
+                    if (Build.VERSION.SDK_INT >= 24) builder.setChronometerCountDown(content.countDown)
+                }
+            }
+            try {
+                NotificationManagerCompat.from(app).notify(NOTIFICATION_ID, builder.build())
+            } catch (_: SecurityException) { /* 权限可能在检查后立刻被收回。 */ }
         }
-        try {
-            NotificationManagerCompat.from(app).notify(NOTIFICATION_ID, builder.build())
-        } catch (_: SecurityException) { /* 权限可能在检查后立刻被收回。 */ }
         cancelAlarm(app)
-        val next = content.refreshAt?.takeIf { it > now }
-        if (next != null) {
-            ScheduleWidgetBoundaryAlarm.schedule(app, next, alarm(app), wake = false)
-        }
+        // 当前没有可展示内容（比如今天、明天都没课）时，也要在下一个议程边界或次日零点再试一次，
+        // 否则通知会一直空着直到用户碰巧再次触发更新。
+        val next = content?.refreshAt?.takeIf { it > now } ?: NextClassNotificationSchedule.nextCheckAt(state, now)
+        ScheduleWidgetBoundaryAlarm.schedule(app, next, alarm(app), wake = content != null)
     }
 
     private fun alarmIntent(context: Context) = Intent(context, NextClassNotificationReceiver::class.java)

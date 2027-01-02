@@ -60,4 +60,42 @@ class NextClassNotificationTest {
         val state = ScheduleWidgetState.from(broken, time("2026-09-07 07:30"), zone)
         assertNull(NextClassNotificationContentBuilder.build(state))
     }
+
+    @Test fun emptyDayWithoutTomorrowStillRetriesAtNextBoundary() {
+        val now = time("2026-09-07 12:00")
+        val state = ScheduleWidgetState.from(snapshot(listOf(course("a", day = 1))), now, zone)
+        assertNull(NextClassNotificationContentBuilder.build(state))
+        assertEquals(time("2026-09-08 00:00"), NextClassNotificationSchedule.nextCheckAt(state, now, zone))
+    }
+
+    @Test fun missingCalendarStillRetriesAtNextMidnight() {
+        val now = time("2026-09-07 07:30")
+        val broken = snapshot(listOf(course("a"))).copy(timeBase = base.copy(firstWeekDate = ""))
+        val state = ScheduleWidgetState.from(broken, now, zone)
+        assertNull(NextClassNotificationContentBuilder.build(state))
+        assertEquals(time("2026-09-08 00:00"), NextClassNotificationSchedule.nextCheckAt(state, now, zone))
+    }
+
+    @Test fun loggedOutStateFallsBackToNextMidnight() {
+        val now = time("2026-09-07 07:30")
+        val state = ScheduleWidgetState.from(null, now, zone)
+        assertEquals(time("2026-09-08 00:00"), NextClassNotificationSchedule.nextCheckAt(state, now, zone))
+        assertEquals(time("2026-09-08 00:00"), NextClassNotificationSchedule.nextCheckAt(null, now, zone))
+    }
+
+    @Test fun scheduledCourseUsesAgendaBoundaryAsNextCheck() {
+        val now = time("2026-09-07 07:30")
+        val content = content("2026-09-07 07:30", listOf(course("a")))!!
+        val state = ScheduleWidgetState.from(snapshot(listOf(course("a"))), now, zone)
+        assertEquals(time("2026-09-07 08:00"), content.refreshAt)
+        assertEquals(content.refreshAt, NextClassNotificationSchedule.nextCheckAt(state, now, zone))
+    }
+
+    @Test fun afterClassesRetriesAtMidnightForTomorrowsCourse() {
+        val now = time("2026-09-07 12:00")
+        val state = ScheduleWidgetState.from(snapshot(listOf(course("a", day = 1), course("b", day = 2))), now, zone)
+        val content = NextClassNotificationContentBuilder.build(state)!!
+        assertEquals(time("2026-09-08 00:00"), NextClassNotificationSchedule.nextCheckAt(state, now, zone))
+        assertEquals(content.refreshAt, NextClassNotificationSchedule.nextCheckAt(state, now, zone))
+    }
 }
